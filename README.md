@@ -13,7 +13,8 @@
 ## 1. Быстрый старт
 
 ### Вариант А — готовый EXE
-Запустите `CONFLICT.exe` (собран из этого проекта). Godot не нужен.
+Скачайте [download/CONFLICT_Windows.zip](download/CONFLICT_Windows.zip) (кнопка **Download raw file**),
+распакуйте и запустите `CONFLICT.exe`. Godot не нужен.
 
 ### Вариант Б — в браузере
 Папка `docs/` — веб-версия игры. Чтобы играть по ссылке: на GitHub откройте
