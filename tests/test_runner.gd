@@ -356,61 +356,131 @@ func _test_player_and_tag() -> void:
 	p.set_camera_mode(1)
 	# Third-person camera never goes through walls: push the player against a wall
 	await frames(5)
-	# Tag mechanic: put an enemy bot right in front of the player
-	var enemy: Actor = null
+	# Freeze every bot so only the player acts during the weapon checks.
 	for a in g.actors:
-		if a != p and a.team != p.team:
-			enemy = a
-			break
-	p.global_position = Vector3(0, 0.1, 30)
-	p.yaw = 0.0
-	p.pitch = -0.1
-	await frames(3)
-	enemy.set_physics_process(false)
-	enemy.global_position = Vector3(0, 0.1, 27)
-	enemy.shield_time = 0.0
-	await frames(5)
-	var before_score: int = g.team_scores[0]
-	p.tag_cooldown = 0.0
-	var hit := p.try_tag()
-	check("Tag hits an enemy in range and in view", hit == enemy)
-	check("Tag awards a team point", g.team_scores[0] == before_score + 1)
-	check("Tagged enemy is out of the round", enemy.is_out)
-	var hit2 := p.try_tag()
-	check("Tag has a cooldown", hit2 == null and p.tag_cooldown > 0.0)
-	p.tag_cooldown = 0.0
-	p.try_tag()
-	check("No double scoring on an already tagged target", g.team_scores[0] == before_score + 1)
-	enemy.set_physics_process(true)
-	await seconds(Actor.RESPAWN_TIME + 0.3)
-	check("Tagged participant respawns after %.0f s" % Actor.RESPAWN_TIME, not enemy.is_out)
-	check("Respawn protection shield is active", enemy.shield_time > 0.0 and not enemy.can_be_tagged())
-	# Out of range
-	enemy.set_physics_process(false)
-	enemy.shield_time = 0.0
-	enemy.global_position = p.global_position + Vector3(0, 0, -12)
-	await frames(3)
-	p.tag_cooldown = 0.0
-	check("Tag does not reach beyond %.0f m" % Actor.TAG_RANGE, p.try_tag() == null)
-	# Behind the player
-	enemy.global_position = p.global_position + Vector3(0, 0, 3)
-	await frames(3)
-	p.tag_cooldown = 0.0
-	check("Tag requires looking at the target", p.try_tag() == null)
-	enemy.set_physics_process(true)
-	# Teammates cannot be tagged
+		if a != p:
+			a.set_physics_process(false)
+	var enemy: Actor = null
 	var mate: Actor = null
 	for a in g.actors:
-		if a != p and a.team == p.team:
+		if a != p and a.team != p.team and enemy == null:
+			enemy = a
+		elif a != p and a.team == p.team:
 			mate = a
+	p.set_camera_mode(0)
+	p.global_position = Vector3(0, 0.1, 30)
+	p.velocity = Vector3.ZERO
+	p.yaw = 0.0
+	p.pitch = -0.05
+	for a in [enemy, mate]:
+		if a and a.is_out:
+			a.respawn()
+		if a:
+			a.hp = Weapons.MAX_HP
+			a.shield_time = 0.0
+	enemy.global_position = Vector3(0, 0.1, 22)
+	await frames(10)
+	# Single shot with the blaster
+	p.select_weapon(0)
+	p.fire_cooldown = 0.0
+	p.reload_left = 0.0
+	var ammo0: int = p.ammo[0]
+	var hp0: float = enemy.hp
+	check("Weapon fires", p.fire_at(enemy.get_chest_position()))
+	check("Ammo decreases after a shot", p.ammo[0] == ammo0 - 1)
+	check("Fire rate limits shots", not p.fire_at(enemy.get_chest_position()))
+	await frames(20)
+	check("Projectile hit drains enemy energy (%.0f -> %.0f)" % [hp0, enemy.hp], enemy.hp < hp0)
+	# Hold the fire button until the enemy is tagged out
+	var before_score: int = g.team_scores[0]
+	p.force_fire = true
+	for k in 180:
+		await frames(1)
+		if enemy.is_out:
+			break
+	p.force_fire = false
+	check("Enough hits tag the enemy out", enemy.is_out)
+	check("Tag-out awards exactly one team point", g.team_scores[0] == before_score + 1, str(g.team_scores))
+	check("Player tag counter increased", p.tags >= 1)
+	# Reload
+	p.ammo[0] = 0
+	p.reload_left = 0.0
+	p.start_reload()
+	check("Reload starts when requested", p.reload_left > 0.0)
+	await seconds(float(Weapons.def(0).reload) + 0.2)
+	check("Reload refills the magazine", p.ammo[0] == int(Weapons.def(0).mag))
+	# Weapon switching
+	p.select_weapon(1)
+	check("Weapon 2 (Scatter) selected", p.weapon_index == 1 and p.model.weapon_id == 1)
+	p.select_weapon(2)
+	check("Weapon 3 (Rail Lance) selected", p.weapon_index == 2)
+	enemy.set_physics_process(true)
+	await seconds(Actor.RESPAWN_TIME + 0.3)
+	enemy.set_physics_process(false)
+	check("Tagged participant respawns after %.0f s with full energy" % Actor.RESPAWN_TIME, not enemy.is_out and enemy.hp >= Weapons.MAX_HP)
+	check("Respawn protection blocks damage", not g.apply_damage(p, enemy, 50.0, enemy.global_position))
+	# Hitscan rail
+	enemy.shield_time = 0.0
+	enemy.global_position = p.global_position + Vector3(0, 0, -20)
+	await frames(3)
+	p.fire_cooldown = 0.0
+	p.reload_left = 0.0
+	var hp_r: float = enemy.hp
+	p.fire_at(enemy.get_chest_position())
+	check("Rail Lance hits instantly at 20 m", enemy.hp <= hp_r - 60.0)
+	# Out of range: scatter pellets fade before 16 m+
+	enemy.hp = Weapons.MAX_HP
+	enemy.regen_delay = 99.0
+	enemy.global_position = p.global_position + Vector3(0, 0, -30)
+	p.select_weapon(1)
+	await seconds(0.4)
+	p.fire_cooldown = 0.0
+	p.fire_at(enemy.get_chest_position())
+	await seconds(1.0)
+	check("Scatter does not reach 30 m", enemy.hp >= Weapons.MAX_HP)
+	# Teammates take no damage
 	if mate:
-		mate.set_physics_process(false)
 		mate.shield_time = 0.0
-		mate.global_position = p.global_position + Vector3(0, 0, -3)
-		await frames(3)
-		p.tag_cooldown = 0.0
-		check("Teammates cannot be tagged", p.try_tag() == null)
-		mate.set_physics_process(true)
+		var mhp: float = mate.hp
+		check("No friendly fire", not g.apply_damage(p, mate, 50.0, mate.global_position) and mate.hp == mhp)
+	# Walls block shots
+	check("Line of sight check works through open air", p.has_line_of_sight(enemy))
+	# Crouch
+	p.set_camera_mode(1)
+	var stand_eye := p.get_eye_position().y
+	Input.action_press("crouch")
+	await frames(10)
+	check("C crouches (lower eye and collision)", p.crouching and p.get_eye_position().y < stand_eye - 0.4 and p._capsule.height < 1.5)
+	var cstart := p.global_position
+	p.yaw = PI
+	Input.action_press("move_forward")
+	await seconds(1.0)
+	Input.action_release("move_forward")
+	var cmoved := cstart.distance_to(p.global_position)
+	check("Crouched movement is slower (%.1f m in 1 s)" % cmoved, cmoved < 3.0 and cmoved > 0.8)
+	Input.action_release("crouch")
+	await frames(5)
+	check("Releasing C stands up", not p.crouching and p._capsule.height > 1.7)
+	# Can't stand up under a low ceiling
+	var ceiling := StaticBody3D.new()
+	var cs := CollisionShape3D.new()
+	var bs := BoxShape3D.new()
+	bs.size = Vector3(4, 0.3, 4)
+	cs.shape = bs
+	ceiling.add_child(cs)
+	g.add_child(ceiling)
+	Input.action_press("crouch")
+	await frames(3)
+	ceiling.global_position = p.global_position + Vector3(0, 1.45, 0)
+	await frames(3)
+	Input.action_release("crouch")
+	await frames(5)
+	check("Cannot stand up under a low ceiling", p.crouching)
+	ceiling.queue_free()
+	await frames(5)
+	check("Stands up once the ceiling is gone", not p.crouching)
+	for a in g.actors:
+		a.set_physics_process(true)
 	# Fall-out safety
 	p.global_position = Vector3(0, -30, 0)
 	await frames(3)

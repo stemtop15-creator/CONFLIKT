@@ -211,6 +211,30 @@ func register_tag(tagger: Actor, target: Actor) -> void:
 		target.alert(tagger)
 
 
+## A weapon hit. Drains energy; at zero the target is tagged out.
+func apply_damage(attacker: Actor, target: Actor, amount: float, at: Vector3) -> bool:
+	if state != "playing" or attacker == null or target == null:
+		return false
+	if not attacker.is_enemy(target):
+		return false  # no friendly fire
+	if not target.can_be_tagged():
+		if target.shield_time > 0.0 and attacker == player:
+			hud.on_player_hit(target, false)
+		return false
+	target.hp -= amount
+	target.regen_delay = Weapons.REGEN_DELAY
+	target.on_damaged(attacker, amount)
+	if attacker == player:
+		Audio.play("hit", -4.0)
+		hud.on_player_hit(target, target.hp <= 0.0)
+	if target == player:
+		Audio.play("hurt", -3.0)
+		hud.on_player_damaged(attacker)
+	if target.hp <= 0.0:
+		register_tag(attacker, target)
+	return true
+
+
 func on_player_tag_attempt(_hit: bool) -> void:
 	if hud:
 		hud.on_player_missed()

@@ -20,6 +20,12 @@ var camera: Camera3D
 var input_enabled := true
 var _sprinting := false
 var _pivot_ready := false
+var _eye := EYE_HEIGHT
+var viewmodel: Node3D
+var _view_weapon := -1
+var _bob := 0.0
+## Tests can force the fire button without real input.
+var force_fire := false
 
 
 func setup_player(p_match: Node, p_team: int, p_color: Color, p_variant: int) -> void:
@@ -42,6 +48,9 @@ func setup_player(p_match: Node, p_team: int, p_color: Color, p_variant: int) ->
 	camera.near = 0.05
 	camera.far = 600.0
 	arm.add_child(camera)
+	viewmodel = Node3D.new()
+	camera.add_child(viewmodel)
+	_refresh_viewmodel()
 	set_camera_mode(int(Settings.get_v("gameplay", "camera")))
 
 
@@ -63,7 +72,23 @@ func set_camera_mode(m: int) -> void:
 		camera.v_offset = 0.25
 		pitch = clampf(pitch, TPS_PITCH.x, TPS_PITCH.y)
 	model.set_first_person(cam_mode == 0)
+	if viewmodel:
+		viewmodel.visible = cam_mode == 0
 	camera_mode_changed.emit(cam_mode)
+
+
+## Weapon shown in front of the camera in first person.
+func _refresh_viewmodel() -> void:
+	if viewmodel == null or _view_weapon == weapon_index:
+		return
+	_view_weapon = weapon_index
+	for c in viewmodel.get_children():
+		c.queue_free()
+	var w := Weapons.build_mesh(weapon_index, team_color)
+	w.scale = Vector3.ONE * 0.85
+	viewmodel.add_child(w)
+	for mi in w.find_children("*", "MeshInstance3D", true, false):
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 
 func set_view_yaw(y: float) -> void:
@@ -87,29 +112,64 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event.is_action_pressed("toggle_camera"):
 		set_camera_mode(1 - cam_mode)
 	elif event.is_action_pressed("tag"):
-		if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+		if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED and not Settings.is_headless():
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 		else:
-			_do_tag()
+			_try_fire()
+	elif event.is_action_pressed("reload"):
+		start_reload()
+	elif event.is_action_pressed("weapon_1"):
+		select_weapon(0)
+	elif event.is_action_pressed("weapon_2"):
+		select_weapon(1)
+	elif event.is_action_pressed("weapon_3"):
+		select_weapon(2)
 
 
-func _do_tag() -> void:
-	if frozen or is_out:
+## The ray through the crosshair (accounts for the over-the-shoulder offset).
+func aim_ray() -> Array:
+	var vp := get_viewport()
+	var centre := vp.get_visible_rect().size * 0.5
+	var origin := camera.project_ray_origin(centre)
+	var dir := camera.project_ray_normal(centre)
+	return [origin, dir]
+
+
+## World point under the crosshair (or far away along it).
+func aim_point() -> Vector3:
+	var r := aim_ray()
+	var origin: Vector3 = r[0]
+	var dir: Vector3 = r[1]
+	var q := PhysicsRayQueryParameters3D.create(origin + dir * 0.3, origin + dir * 120.0, 1 | 2)
+	q.exclude = [get_rid()]
+	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	return hit.position if not hit.is_empty() else origin + dir * 120.0
+
+
+## Enemy currently under the crosshair (for the red crosshair), or null.
+func aimed_enemy() -> Actor:
+	if camera == null:
+		return null
+	var r := aim_ray()
+	var origin: Vector3 = r[0]
+	var dir: Vector3 = r[1]
+	var q := PhysicsRayQueryParameters3D.create(origin + dir * 0.3, origin + dir * float(weapon().range), 1 | 2)
+	q.exclude = [get_rid()]
+	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	if not hit.is_empty() and hit.collider is Actor and is_enemy(hit.collider):
+		return hit.collider
+	return null
+
+
+func _try_fire() -> void:
+	if frozen or is_out or not can_fire():
 		return
 	if cam_mode == 1:
 		# In third person the character turns to face where the camera looks.
 		look_yaw = yaw
 		model.rotation.y = yaw
-	var hit := try_tag()
-	if hit == null and tag_cooldown > 0.0 and match_node:
-		match_node.on_player_tag_attempt(false)
-
-
-## Camera forward: the tag cone follows the crosshair.
-func get_aim_direction() -> Vector3:
-	if camera == null:
-		return get_forward()
-	return -camera.global_transform.basis.z
+	if fire_at(aim_point()):
+		pitch = minf(pitch + 0.004 * (3.0 if weapon_index == 2 else 1.0), 1.4)
 
 
 # ---------------------------------------------------------------- physics
@@ -123,9 +183,16 @@ func _physics_process(delta: float) -> void:
 		dir = Vector3(iv.x, 0.0, iv.y).rotated(Vector3.UP, yaw)
 		if dir.length() > 1.0:
 			dir = dir.normalized()
-		_sprinting = Input.is_action_pressed("sprint") and iv.y < 0.3 and iv.length() > 0.1
+		set_crouch(Input.is_action_pressed("crouch"))
+		_sprinting = Input.is_action_pressed("sprint") and iv.y < 0.3 and iv.length() > 0.1 and not crouching
 		jump = Input.is_action_just_pressed("jump")
+		var trigger := force_fire or (Input.is_action_pressed("tag") and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED)
+		if trigger and (weapon().auto or force_fire or Input.is_action_just_pressed("tag")):
+			_try_fire()
+	elif is_out:
+		set_crouch(false)
 	move_actor(dir, _sprinting, jump, delta)
+	_refresh_viewmodel()
 	# Body orientation
 	if cam_mode == 0:
 		look_yaw = yaw
@@ -138,7 +205,8 @@ func _physics_process(delta: float) -> void:
 func _process(delta: float) -> void:
 	if pivot == null:
 		return
-	var target := global_position + Vector3(0, EYE_HEIGHT if cam_mode == 0 else TPS_HEIGHT, 0)
+	_eye = lerpf(_eye, eye_height(), 1.0 - exp(-14.0 * delta))
+	var target := global_position + Vector3(0, _eye if cam_mode == 0 else TPS_HEIGHT - (EYE_HEIGHT - _eye), 0)
 	if not _pivot_ready:
 		pivot.global_position = target
 		_pivot_ready = true
@@ -148,6 +216,14 @@ func _process(delta: float) -> void:
 	pivot.rotation = Vector3(pitch, yaw, 0.0)
 	var want_fov := 80.0 if _sprinting and velocity.length() > 6.0 else 74.0
 	camera.fov = lerpf(camera.fov, want_fov, 1.0 - exp(-6.0 * delta))
+	if viewmodel:
+		var speed := Vector2(velocity.x, velocity.z).length()
+		_bob += delta * speed * 1.6
+		var reload_dip := 0.0
+		if reload_left > 0.0:
+			reload_dip = sin(clampf(1.0 - reload_left / float(weapon().reload), 0.0, 1.0) * PI) * 0.18
+		viewmodel.position = Vector3(0.2 + sin(_bob) * 0.01 * minf(speed, 6.0) / 6.0, -0.17 - absf(cos(_bob)) * 0.008 - reload_dip, -0.42 + model.recoil * 0.05)
+		viewmodel.rotation = Vector3(model.recoil * 0.12 - reload_dip, 0.0, 0.0)
 
 
 func on_respawned() -> void:

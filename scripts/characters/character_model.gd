@@ -23,6 +23,11 @@ var on_floor := true
 var vertical_velocity := 0.0
 var turn_rate := 0.0
 var emote := ""  # "", "victory", "defeat"
+var crouch := false
+var armed := true
+var recoil := 0.0
+var weapon_id := -1
+var weapon_node: Node3D
 
 # --- rig
 var hips: Node3D
@@ -46,6 +51,7 @@ var _land_timer := 0.0
 var _was_on_floor := true
 var _first_person := false
 var _hips_base := 0.95
+var _crouch_amt := 0.0
 
 
 func build(p_variant: int, p_color: Color) -> void:
@@ -113,6 +119,30 @@ func build(p_variant: int, p_color: Color) -> void:
 		_box(s, Vector3(0, -0.405, -0.04), Vector3(0.13, 0.11, 0.27), m_shoe)
 		_box(s, Vector3(0, -0.455, -0.04), Vector3(0.14, 0.03, 0.28), m_sole)
 		_box(s, Vector3(0, -0.37, -0.12), Vector3(0.1, 0.03, 0.06), m_accent)
+	weapon_node = null
+	var prev_weapon := weapon_id
+	weapon_id = -1
+	set_weapon(maxi(prev_weapon, 0))
+	set_first_person(_first_person)
+
+
+## Puts the weapon model into the right hand.
+func set_weapon(i: int) -> void:
+	if i == weapon_id and weapon_node != null:
+		return
+	weapon_id = i
+	if weapon_node:
+		for mi in weapon_node.find_children("*", "MeshInstance3D", true, false):
+			_meshes.erase(mi)
+		weapon_node.queue_free()
+	if fore_r == null:
+		return
+	weapon_node = Weapons.build_mesh(i, team_color)
+	weapon_node.position = Vector3(0, -0.27, -0.02)
+	weapon_node.rotation.x = -PI * 0.5
+	fore_r.add_child(weapon_node)
+	for mi in weapon_node.find_children("*", "MeshInstance3D", true, false):
+		_meshes.append(mi)
 	set_first_person(_first_person)
 
 
@@ -186,6 +216,10 @@ func _process(delta: float) -> void:
 	_was_on_floor = on_floor
 	_land_timer = maxf(0.0, _land_timer - delta)
 
+	_crouch_amt = move_toward(_crouch_amt, 1.0 if crouch else 0.0, delta * 6.0)
+	recoil = maxf(0.0, recoil - delta * 8.0)
+	if weapon_node:
+		weapon_node.visible = emote == ""
 	if emote == "victory":
 		_anim_victory(k)
 		return
@@ -194,6 +228,7 @@ func _process(delta: float) -> void:
 		return
 	if not on_floor:
 		_anim_air(k)
+		_arms_armed(k, 0.0)
 		return
 
 	var walk := clampf(move_speed / 4.0, 0.0, 1.0)
@@ -209,23 +244,39 @@ func _process(delta: float) -> void:
 	if turning:
 		leg_amp = 0.25
 		arm_amp = 0.1
-	var crouch := _land_timer / 0.22
+	var land_c := _land_timer / 0.22
+	var c := _crouch_amt
+	if c > 0.01:
+		leg_amp *= 0.5
 
-	_rot(leg_l, sw * leg_amp - crouch * 0.6, 0.0, k)
-	_rot(leg_r, -sw * leg_amp - crouch * 0.6, 0.0, k)
-	_rot(shin_l, -maxf(0.0, -sw) * (0.6 * walk + 0.7 * run) - 0.08 - crouch * 1.1, 0.0, k)
-	_rot(shin_r, -maxf(0.0, sw) * (0.6 * walk + 0.7 * run) - 0.08 - crouch * 1.1, 0.0, k)
+	_rot(leg_l, sw * leg_amp - land_c * 0.6 + 1.05 * c, 0.0, k)
+	_rot(leg_r, -sw * leg_amp - land_c * 0.6 + 1.05 * c, 0.0, k)
+	_rot(shin_l, -maxf(0.0, -sw) * (0.6 * walk + 0.7 * run) - 0.08 - land_c * 1.1 - 1.55 * c, 0.0, k)
+	_rot(shin_r, -maxf(0.0, sw) * (0.6 * walk + 0.7 * run) - 0.08 - land_c * 1.1 - 1.55 * c, 0.0, k)
 	var breathe := sin(_time * 2.2) * 0.03 * (1.0 - walk)
-	_rot(arm_l, -sw * arm_amp + breathe, -0.1 - breathe, k)
-	_rot(arm_r, sw * arm_amp + breathe, 0.1 + breathe, k)
-	_rot(fore_l, 0.25 + 0.9 * run + 0.2 * walk, 0.0, k)
-	_rot(fore_r, 0.25 + 0.9 * run + 0.2 * walk, 0.0, k)
-	_rot(torso, -0.05 * walk - 0.2 * run + crouch * -0.2, 0.0, k)
+	if not (armed and weapon_node):
+		_rot(arm_l, -sw * arm_amp + breathe, -0.1 - breathe, k)
+		_rot(arm_r, sw * arm_amp + breathe, 0.1 + breathe, k)
+		_rot(fore_l, 0.25 + 0.9 * run + 0.2 * walk, 0.0, k)
+		_rot(fore_r, 0.25 + 0.9 * run + 0.2 * walk, 0.0, k)
+	_rot(torso, -0.05 * walk - 0.2 * run - land_c * 0.2 - 0.18 * c, 0.0, k)
 	torso.rotation.y = lerpf(torso.rotation.y, clampf(turn_rate * 0.06, -0.35, 0.35) + sw * 0.08 * run, k)
-	_rot(head, 0.05 * walk + 0.12 * run, 0.0, k)
+	_rot(head, 0.05 * walk + 0.12 * run + 0.15 * c, 0.0, k)
 	var bob := absf(cos(_phase)) * (0.035 * walk + 0.05 * run)
 	var idle_bob := sin(_time * 2.2) * 0.008 * (1.0 - walk)
-	hips.position.y = lerpf(hips.position.y, _hips_base - 0.02 * walk - 0.05 * run + bob - 0.05 + idle_bob - crouch * 0.14 + 0.05, k)
+	hips.position.y = lerpf(hips.position.y, _hips_base - 0.02 * walk - 0.05 * run + bob + idle_bob - land_c * 0.14 - 0.4 * c, k)
+	_arms_armed(k, run)
+
+
+## Arms hold the weapon forward (lowered while sprinting). Recoil kicks it up.
+func _arms_armed(k: float, run: float) -> void:
+	if not armed or weapon_node == null:
+		return
+	var lift := 1.4 - 0.75 * run + recoil * 0.25
+	_rot(arm_r, lift, 0.08, k)
+	_rot(fore_r, 0.15 + recoil * 0.15, 0.0, k)
+	_rot(arm_l, lift - 0.15, 0.55, k)
+	_rot(fore_l, 0.55, 0.0, k)
 
 
 func _anim_air(k: float) -> void:
@@ -234,10 +285,11 @@ func _anim_air(k: float) -> void:
 	_rot(leg_r, -0.15 if rising else 0.1, 0.0, k)
 	_rot(shin_l, -1.1 if rising else -0.5, 0.0, k)
 	_rot(shin_r, -0.5 if rising else -0.4, 0.0, k)
-	_rot(arm_l, 0.9, -0.5, k)
-	_rot(arm_r, 0.9, 0.5, k)
-	_rot(fore_l, 0.6, 0.0, k)
-	_rot(fore_r, 0.6, 0.0, k)
+	if not (armed and weapon_node):
+		_rot(arm_l, 0.9, -0.5, k)
+		_rot(arm_r, 0.9, 0.5, k)
+		_rot(fore_l, 0.6, 0.0, k)
+		_rot(fore_r, 0.6, 0.0, k)
 	_rot(torso, -0.1, 0.0, k)
 	_rot(head, 0.0, 0.0, k)
 	hips.position.y = lerpf(hips.position.y, _hips_base, k)

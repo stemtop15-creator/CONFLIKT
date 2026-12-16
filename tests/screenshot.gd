@@ -69,6 +69,12 @@ func _shot_map(i: int) -> void:
 	g.player.pitch = -0.2
 	await _wait(10)
 	await _save("map%d_tps" % i)
+	g.player.set_crouch(true)
+	g.player.force_fire = true
+	await _wait(25)
+	await _save("map%d_crouch_fire" % i)
+	g.player.force_fire = false
+	g.player.set_crouch(false)
 	# Overview from above
 	var cam := Camera3D.new()
 	g.add_child(cam)

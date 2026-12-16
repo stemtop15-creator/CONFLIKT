@@ -13,7 +13,7 @@ const SHADOW_NAMES := ["OFF", "LOW", "MEDIUM", "HIGH"]
 const CAMERA_NAMES := ["FIRST PERSON", "THIRD PERSON"]
 const BASE_SENSITIVITY := 0.0022
 
-const ACTION_ORDER := ["move_forward", "move_back", "move_left", "move_right", "sprint", "jump", "toggle_camera", "tag", "pause"]
+const ACTION_ORDER := ["move_forward", "move_back", "move_left", "move_right", "sprint", "jump", "crouch", "tag", "reload", "weapon_1", "weapon_2", "weapon_3", "toggle_camera", "pause"]
 const ACTION_LABELS := {
 	"move_forward": "Move Forward",
 	"move_back": "Move Back",
@@ -21,8 +21,13 @@ const ACTION_LABELS := {
 	"move_right": "Move Right",
 	"sprint": "Sprint",
 	"jump": "Jump",
+	"crouch": "Crouch (hold)",
+	"tag": "Fire",
+	"reload": "Reload",
+	"weapon_1": "Weapon 1: Pulse Blaster",
+	"weapon_2": "Weapon 2: Scatter",
+	"weapon_3": "Weapon 3: Rail Lance",
 	"toggle_camera": "Toggle Camera (FPS/TPS)",
-	"tag": "Tag",
 	"pause": "Pause Menu",
 }
 const DEFAULT_BINDINGS := {
@@ -32,8 +37,13 @@ const DEFAULT_BINDINGS := {
 	"move_right": {"type": "key", "code": KEY_D},
 	"sprint": {"type": "key", "code": KEY_SHIFT},
 	"jump": {"type": "key", "code": KEY_SPACE},
-	"toggle_camera": {"type": "key", "code": KEY_V},
+	"crouch": {"type": "key", "code": KEY_C},
 	"tag": {"type": "mouse", "code": MOUSE_BUTTON_LEFT},
+	"reload": {"type": "key", "code": KEY_R},
+	"weapon_1": {"type": "key", "code": KEY_1},
+	"weapon_2": {"type": "key", "code": KEY_2},
+	"weapon_3": {"type": "key", "code": KEY_3},
+	"toggle_camera": {"type": "key", "code": KEY_V},
 	"pause": {"type": "key", "code": KEY_ESCAPE},
 }
 

@@ -428,7 +428,7 @@ func _build_play(v: VBoxContainer) -> void:
 	start.add_theme_stylebox_override("normal", UIKit.box(Color(0.05, 0.55, 0.75, 0.98), 10, 2, UIKit.ACCENT, 18))
 	start.add_theme_stylebox_override("hover", UIKit.box(Color(0.1, 0.65, 0.88, 1.0), 10, 3, Color.WHITE, 18))
 	v.add_child(start)
-	v.add_child(UIKit.label("Controls: WASD move • Shift sprint • Space jump • Mouse look • LMB tag • V camera • Esc pause", 15, UIKit.MUTED))
+	v.add_child(UIKit.label("WASD move • Shift sprint • Space jump • C crouch • LMB fire • R reload • 1-3 weapon • V camera • Esc pause", 15, UIKit.MUTED))
 
 
 func _start_match() -> void:

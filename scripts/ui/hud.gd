@@ -30,6 +30,14 @@ var _announce_tween: Tween
 var _big_tween: Tween
 var _hit_tween: Tween
 var _slow_timer := 0.0
+var _hp_bar: ProgressBar
+var _hp_label: Label
+var _weapon_name: Label
+var _ammo_label: Label
+var _reload_bar: ProgressBar
+var _slots: Array = []
+var _damage_vignette: ColorRect
+var _vignette_tween: Tween
 
 
 class Crosshair extends Control:
@@ -68,6 +76,7 @@ func setup(p_match: Node) -> void:
 	_build_feed()
 	_build_center()
 	_build_bottom()
+	_build_combat()
 	m.player.camera_mode_changed.connect(_on_cam_mode)
 	_on_cam_mode(m.player.cam_mode)
 
@@ -286,9 +295,69 @@ func _build_bottom() -> void:
 
 func _controls_text() -> String:
 	var b: Dictionary = Settings.data.controls.bindings
-	return "[%s] Tag    [%s] Camera    [%s] Sprint    [%s] Jump    [%s] Menu" % [
-		Settings.binding_text(b.tag), Settings.binding_text(b.toggle_camera), Settings.binding_text(b.sprint),
-		Settings.binding_text(b.jump), Settings.binding_text(b.pause)]
+	return "[%s] Fire   [%s] Reload   [1-3] Weapon   [%s] Crouch   [%s] Sprint   [%s] Jump   [%s] Camera   [%s] Menu" % [
+		Settings.binding_text(b.tag), Settings.binding_text(b.reload), Settings.binding_text(b.crouch),
+		Settings.binding_text(b.sprint), Settings.binding_text(b.jump), Settings.binding_text(b.toggle_camera),
+		Settings.binding_text(b.pause)]
+
+
+func _build_combat() -> void:
+	# Energy (health) — bottom left
+	var hp_box := UIKit.panel(Color(0.03, 0.04, 0.06, 0.78), 10, 12)
+	hp_box.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	hp_box.position = Vector2(24, -130)
+	hp_box.custom_minimum_size = Vector2(330, 0)
+	root.add_child(hp_box)
+	var hv := VBoxContainer.new()
+	hv.add_theme_constant_override("separation", 4)
+	hp_box.add_child(hv)
+	var hh := HBoxContainer.new()
+	hv.add_child(hh)
+	var t := UIKit.label("ENERGY", 14, UIKit.MUTED, true)
+	t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hh.add_child(t)
+	_hp_label = UIKit.label("100", 20, Color.WHITE, true)
+	hh.add_child(_hp_label)
+	_hp_bar = ProgressBar.new()
+	_hp_bar.custom_minimum_size = Vector2(300, 14)
+	_hp_bar.max_value = Weapons.MAX_HP
+	_hp_bar.show_percentage = false
+	hv.add_child(_hp_bar)
+	# Weapon — bottom right
+	var wp := UIKit.panel(Color(0.03, 0.04, 0.06, 0.78), 10, 14)
+	wp.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	wp.position = Vector2(-344, -150)
+	wp.custom_minimum_size = Vector2(320, 0)
+	root.add_child(wp)
+	var wv := VBoxContainer.new()
+	wv.add_theme_constant_override("separation", 4)
+	wp.add_child(wv)
+	var wh := HBoxContainer.new()
+	wv.add_child(wh)
+	_weapon_name = UIKit.label("", 18, UIKit.ACCENT, true)
+	_weapon_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	wh.add_child(_weapon_name)
+	_ammo_label = UIKit.label("", 30, Color.WHITE, true)
+	wh.add_child(_ammo_label)
+	_reload_bar = ProgressBar.new()
+	_reload_bar.custom_minimum_size = Vector2(290, 6)
+	_reload_bar.max_value = 1.0
+	_reload_bar.show_percentage = false
+	wv.add_child(_reload_bar)
+	var slots := HBoxContainer.new()
+	slots.add_theme_constant_override("separation", 6)
+	wv.add_child(slots)
+	for i in Weapons.DEFS.size():
+		var sl := UIKit.label("%d  %s" % [i + 1, Weapons.DEFS[i].name.split(" ")[-1]], 13, UIKit.MUTED, true)
+		sl.custom_minimum_size = Vector2(94, 0)
+		slots.add_child(sl)
+		_slots.append(sl)
+	# Red flash when hit
+	_damage_vignette = ColorRect.new()
+	_damage_vignette.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_damage_vignette.color = Color(1.0, 0.1, 0.05, 0.0)
+	_damage_vignette.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(_damage_vignette)
 
 
 func _on_cam_mode(mode: int) -> void:
@@ -319,8 +388,26 @@ func _process(delta: float) -> void:
 			w["fill_color"] = it.fill
 			w.bar.add_theme_stylebox_override("fill", UIKit.box(it.fill, 4, 0, Color.TRANSPARENT, 0))
 	# Crosshair
-	_crosshair.cooldown = p.tag_cooldown / Actor.TAG_COOLDOWN
-	_crosshair.locked = m.state == "playing" and not p.is_out and p.find_tag_target() != null
+	_crosshair.cooldown = p.fire_cooldown / maxf(0.01, float(p.weapon().rate)) if p.weapon_index != 0 else 0.0
+	_crosshair.locked = m.state == "playing" and not p.is_out and p.aimed_enemy() != null
+	# Energy & weapon
+	_hp_bar.value = p.hp
+	_hp_label.text = str(int(ceil(p.hp)))
+	var hp_col := UIKit.ACCENT if p.hp > 50.0 else (Color(1.0, 0.8, 0.3) if p.hp > 25.0 else Color(1.0, 0.35, 0.3))
+	if _hp_bar.get_meta("col", Color.BLACK) != hp_col:
+		_hp_bar.set_meta("col", hp_col)
+		_hp_bar.add_theme_stylebox_override("fill", UIKit.box(hp_col, 5, 0, Color.TRANSPARENT, 0))
+	var w: Dictionary = p.weapon()
+	_weapon_name.text = w.name
+	_cam_label.text = "CAMERA: " + Settings.CAMERA_NAMES[p.cam_mode] + ("   •   CROUCHING" if p.crouching else "")
+	if p.reload_left > 0.0:
+		_ammo_label.text = "RELOAD"
+		_reload_bar.value = 1.0 - p.reload_left / float(w.reload)
+	else:
+		_ammo_label.text = "%d / %d" % [p.ammo[p.weapon_index], int(w.mag)]
+		_reload_bar.value = float(p.ammo[p.weapon_index]) / float(w.mag)
+	for i in _slots.size():
+		_slots[i].add_theme_color_override("font_color", Color.WHITE if i == p.weapon_index else UIKit.MUTED)
 	_crosshair.hit_flash = maxf(0.0, _crosshair.hit_flash - delta * 3.0)
 	_crosshair.queue_redraw()
 	_crosshair.visible = not p.is_out
@@ -388,6 +475,20 @@ func _points_for_tag() -> String:
 
 func on_player_missed() -> void:
 	pass
+
+
+## Hit marker when the player's shot lands.
+func on_player_hit(_target: Actor, _killed: bool) -> void:
+	_crosshair.hit_flash = 1.0
+
+
+## Red flash when the player takes damage.
+func on_player_damaged(_by: Actor) -> void:
+	if _vignette_tween:
+		_vignette_tween.kill()
+	_damage_vignette.color.a = 0.28
+	_vignette_tween = create_tween()
+	_vignette_tween.tween_property(_damage_vignette, "color:a", 0.0, 0.45)
 
 
 func on_player_was_tagged(by: Actor) -> void:

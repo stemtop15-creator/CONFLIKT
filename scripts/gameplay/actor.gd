@@ -1,21 +1,22 @@
 class_name Actor
 extends CharacterBody3D
 ## Base class for every match participant (player and bots).
-## Handles physics movement, the Tag mechanic, being tagged, respawning,
-## spawn protection and the procedural character model.
+## Handles physics movement, crouching, ENERGY (health), the three tag
+## weapons, being tagged out, respawning and spawn protection.
 
 const WALK_SPEED := 4.6
 const RUN_SPEED := 7.4
+const CROUCH_SPEED_MULT := 0.5
 const GROUND_ACCEL := 12.0
 const AIR_ACCEL := 2.5
 const JUMP_VELOCITY := 5.8
 const GRAVITY := 16.0
-const TAG_RANGE := 7.0
-const TAG_COS := 0.866  # 30° half-angle cone in front of the actor
-const TAG_COOLDOWN := 0.9
 const RESPAWN_TIME := 3.0
 const SHIELD_TIME := 2.0
 const EYE_HEIGHT := 1.62
+const CROUCH_EYE_HEIGHT := 1.05
+const STAND_HEIGHT := 1.8
+const CROUCH_HEIGHT := 1.2
 const KILL_Y := -12.0
 
 var match_node: Node = null
@@ -36,15 +37,24 @@ var captures := 0
 var is_out := false
 var frozen := true
 var shield_time := 0.0
-var tag_cooldown := 0.0
 var respawn_left := 0.0
 var look_yaw := 0.0
 var last_tagged_by: Actor = null
+var crouching := false
+
+# Energy and weapons
+var hp := Weapons.MAX_HP
+var regen_delay := 0.0
+var weapon_index := 0
+var ammo: Array = []
+var fire_cooldown := 0.0
+var reload_left := 0.0
 
 var model: CharacterModel
 var shield_mesh: MeshInstance3D
 var name_label: Label3D
 var _shape: CollisionShape3D
+var _capsule: CapsuleShape3D
 var _step_dist := 0.0
 var _prev_vy := 0.0
 var _prev_yaw := 0.0
@@ -62,16 +72,20 @@ func setup_actor(p_match: Node, p_team: int, p_color: Color, p_variant: int, p_n
 	floor_max_angle = deg_to_rad(46.0)
 	floor_constant_speed = true
 	_shape = CollisionShape3D.new()
-	var cap := CapsuleShape3D.new()
-	cap.radius = 0.36
-	cap.height = 1.8
-	_shape.shape = cap
-	_shape.position = Vector3(0, 0.9, 0)
+	_capsule = CapsuleShape3D.new()
+	_capsule.radius = 0.36
+	_capsule.height = STAND_HEIGHT
+	_shape.shape = _capsule
+	_shape.position = Vector3(0, STAND_HEIGHT * 0.5, 0)
 	add_child(_shape)
 	model = CharacterModel.new()
 	add_child(model)
 	model.build(variant, team_color)
 	_build_shield()
+	ammo.clear()
+	for w in Weapons.DEFS:
+		ammo.append(int(w.mag))
+	select_weapon(0)
 
 
 func _build_shield() -> void:
@@ -86,7 +100,6 @@ func _build_shield() -> void:
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mat.albedo_color = Color(team_color.lightened(0.4), 0.18)
 	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	mat.rim_enabled = false
 	sm.material = mat
 	shield_mesh.mesh = sm
 	shield_mesh.position = Vector3(0, 0.95, 0)
@@ -105,8 +118,6 @@ func add_name_label() -> void:
 	name_label.outline_size = 10
 	name_label.modulate = team_color.lightened(0.45)
 	name_label.outline_modulate = Color(0, 0, 0, 0.8)
-	name_label.no_depth_test = false
-	name_label.fixed_size = false
 	name_label.font = UIKit.font(true)
 	add_child(name_label)
 
@@ -124,21 +135,25 @@ func can_be_tagged() -> bool:
 	return not is_out and shield_time <= 0.0 and not frozen
 
 
+func eye_height() -> float:
+	return CROUCH_EYE_HEIGHT if crouching else EYE_HEIGHT
+
+
 func get_eye_position() -> Vector3:
-	return global_position + Vector3(0, EYE_HEIGHT, 0)
+	return global_position + Vector3(0, eye_height(), 0)
 
 
 func get_chest_position() -> Vector3:
-	return global_position + Vector3(0, 1.2, 0)
+	return global_position + Vector3(0, 0.8 if crouching else 1.2, 0)
 
 
 func get_forward() -> Vector3:
 	return Vector3(-sin(look_yaw), 0.0, -cos(look_yaw))
 
 
-## Direction used for the tag cone. Overridden by the player (camera) and bots.
-func get_aim_direction() -> Vector3:
-	return get_forward()
+func get_muzzle_position() -> Vector3:
+	var right := Vector3(cos(look_yaw), 0.0, -sin(look_yaw))
+	return global_position + Vector3(0, (0.95 if crouching else 1.35), 0) + get_forward() * 0.55 + right * 0.22
 
 
 func has_line_of_sight(target: Actor) -> bool:
@@ -152,15 +167,48 @@ func has_line_of_sight_to(from: Vector3, to: Vector3) -> bool:
 	return space.intersect_ray(q).is_empty()
 
 
+func weapon() -> Dictionary:
+	return Weapons.def(weapon_index)
+
+
+# ---------------------------------------------------------------- crouch
+func set_crouch(want: bool) -> void:
+	if want == crouching:
+		return
+	if not want and not _has_headroom():
+		return  # something above: stay crouched
+	crouching = want
+	var h := CROUCH_HEIGHT if crouching else STAND_HEIGHT
+	_capsule.height = h
+	_shape.position = Vector3(0, h * 0.5, 0)
+	model.crouch = crouching
+
+
+func _has_headroom() -> bool:
+	var space := get_world_3d().direct_space_state
+	for off in [Vector3.ZERO, Vector3(0.25, 0, 0), Vector3(-0.25, 0, 0), Vector3(0, 0, 0.25), Vector3(0, 0, -0.25)]:
+		var from: Vector3 = global_position + off + Vector3(0, CROUCH_HEIGHT - 0.05, 0)
+		var q := PhysicsRayQueryParameters3D.create(from, from + Vector3(0, STAND_HEIGHT - CROUCH_HEIGHT + 0.1, 0), 1)
+		q.exclude = [get_rid()]
+		if not space.intersect_ray(q).is_empty():
+			return false
+	return true
+
+
 # ---------------------------------------------------------------- movement
 func move_actor(dir: Vector3, sprint: bool, want_jump: bool, delta: float) -> void:
 	var floor_now := is_on_floor()
 	if not floor_now:
 		velocity.y -= GRAVITY * delta
 	elif want_jump and not frozen and not is_out:
-		velocity.y = JUMP_VELOCITY
-		Audio.play_at("jump", global_position, -6.0 if not is_player else 0.0)
-	var target_speed := (RUN_SPEED if sprint else WALK_SPEED) * speed_mult
+		if crouching:
+			set_crouch(false)
+		if not crouching:
+			velocity.y = JUMP_VELOCITY
+			Audio.play_at("jump", global_position, -6.0 if not is_player else 0.0)
+	var target_speed := (RUN_SPEED if sprint and not crouching else WALK_SPEED) * speed_mult
+	if crouching:
+		target_speed *= CROUCH_SPEED_MULT
 	if frozen or is_out:
 		dir = Vector3.ZERO
 	var hv := Vector3(velocity.x, 0.0, velocity.z)
@@ -179,7 +227,7 @@ func move_actor(dir: Vector3, sprint: bool, want_jump: bool, delta: float) -> vo
 		var stride := 2.4 if sprint else 1.8
 		if _step_dist > stride:
 			_step_dist = 0.0
-			Audio.play_at("step", global_position, -6.0 if is_player else -14.0, 18.0)
+			Audio.play_at("step", global_position, (-6.0 if is_player else -14.0) - (6.0 if crouching else 0.0), 18.0)
 	if global_position.y < KILL_Y:
 		return_to_area()
 	_update_model(hv.length(), delta)
@@ -207,73 +255,109 @@ func return_to_area() -> void:
 
 # ---------------------------------------------------------------- timers
 func actor_tick(delta: float) -> void:
-	tag_cooldown = maxf(0.0, tag_cooldown - delta)
+	fire_cooldown = maxf(0.0, fire_cooldown - delta)
+	if reload_left > 0.0:
+		reload_left -= delta
+		if reload_left <= 0.0:
+			reload_left = 0.0
+			ammo[weapon_index] = int(weapon().mag)
 	if shield_time > 0.0:
 		shield_time -= delta
 		if shield_mesh:
 			shield_mesh.visible = shield_time > 0.0
 			shield_mesh.rotation.y += delta * 2.0
+	if not is_out and hp < Weapons.MAX_HP:
+		regen_delay -= delta
+		if regen_delay <= 0.0:
+			hp = minf(Weapons.MAX_HP, hp + Weapons.REGEN_RATE * delta)
 	if is_out:
 		respawn_left -= delta
 		if respawn_left <= 0.0:
 			respawn()
 
 
-# ---------------------------------------------------------------- tag mechanic
-## Attempts a tag. Returns the tagged actor or null (miss / cooldown).
-func try_tag() -> Actor:
-	if is_out or frozen or tag_cooldown > 0.0 or match_node == null:
-		return null
-	tag_cooldown = TAG_COOLDOWN
-	var target := find_tag_target()
-	var hand := global_position + Vector3(0, 1.3, 0) + get_forward() * 0.4
-	if target != null:
-		Effects.beam(match_node, hand, target.get_chest_position(), team_color.lightened(0.3))
-		match_node.register_tag(self, target)
-	else:
-		Effects.miss_pulse(match_node, hand, get_aim_direction(), team_color.lightened(0.3))
+# ---------------------------------------------------------------- weapons
+func select_weapon(i: int) -> void:
+	i = clampi(i, 0, Weapons.DEFS.size() - 1)
+	if i == weapon_index and model.weapon_id == i:
+		return
+	weapon_index = i
+	reload_left = 0.0
+	fire_cooldown = maxf(fire_cooldown, 0.25)
+	model.set_weapon(i)
+	if ammo[i] <= 0:
+		start_reload()
+
+
+func start_reload() -> void:
+	if reload_left > 0.0 or ammo[weapon_index] >= int(weapon().mag) or is_out:
+		return
+	reload_left = float(weapon().reload)
+	Audio.play_at("reload", global_position, -4.0 if is_player else -12.0, 20.0)
+
+
+func can_fire() -> bool:
+	return not is_out and not frozen and fire_cooldown <= 0.0 and reload_left <= 0.0
+
+
+## Fires the current weapon toward `aim_point`. Returns true if a shot was fired.
+func fire_at(aim_point: Vector3, extra_spread := 0.0) -> bool:
+	if not can_fire() or match_node == null:
+		return false
+	var w := weapon()
+	if ammo[weapon_index] <= 0:
+		start_reload()
 		if is_player:
-			Audio.play("miss", -6.0)
-	return target
+			Audio.play("miss", -8.0)
+		return false
+	ammo[weapon_index] -= 1
+	fire_cooldown = float(w.rate)
+	var muzzle := get_muzzle_position()
+	var base_dir := (aim_point - muzzle)
+	if base_dir.length() < 0.1:
+		base_dir = get_forward()
+	base_dir = base_dir.normalized()
+	var spread := float(w.spread) + extra_spread + (0.0 if crouching else 0.4)
+	var col := team_color.lightened(0.2)
+	for p in int(w.pellets):
+		var d := Weapons.spread_dir(base_dir, spread)
+		if float(w.speed) <= 0.0:
+			_hitscan(muzzle, d, float(w.range), float(w.damage), col)
+		else:
+			var pr := Projectile.new()
+			match_node.add_child(pr)
+			pr.setup(self, muzzle, d, float(w.speed), float(w.range), float(w.damage), col)
+	Effects.flash(match_node, muzzle, col)
+	Audio.play_at(String(w.sound), muzzle, 0.0 if is_player else -8.0, 40.0)
+	model.recoil = 1.0
+	if ammo[weapon_index] <= 0:
+		start_reload()
+	return true
 
 
-## Best enemy inside the tag cone: within TAG_RANGE, in front, visible, taggable.
-func find_tag_target() -> Actor:
-	if match_node == null:
-		return null
-	var origin := get_eye_position()
-	var fwd := get_aim_direction()
-	var best: Actor = null
-	var best_score := -INF
-	for a in match_node.actors:
-		if a == self or not is_instance_valid(a):
-			continue
-		if not is_enemy(a) or not a.can_be_tagged():
-			continue
-		var to: Vector3 = a.get_chest_position() - origin
-		var d := to.length()
-		if d > TAG_RANGE or d < 0.01:
-			continue
-		var dot := fwd.dot(to / d)
-		if dot < TAG_COS:
-			continue
-		if not has_line_of_sight(a):
-			continue
-		var s := dot * 2.0 - d / TAG_RANGE
-		if s > best_score:
-			best_score = s
-			best = a
-	return best
+func _hitscan(from: Vector3, dir: Vector3, max_range: float, dmg: float, col: Color) -> void:
+	var q := PhysicsRayQueryParameters3D.create(from, from + dir * max_range, 1 | 2)
+	q.exclude = [get_rid()]
+	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	var end: Vector3 = from + dir * max_range
+	if not hit.is_empty():
+		end = hit.position
+		if hit.collider is Actor:
+			match_node.apply_damage(self, hit.collider, dmg, end)
+		Effects.burst(match_node, end, col, 10, 3.0)
+	Effects.beam(match_node, from, end, col)
 
 
-## Called by the match when this actor was tagged. The actor is out of the
-## round for RESPAWN_TIME seconds and then respawns with a short shield.
+# ---------------------------------------------------------------- damage / tag out
+## Called by the match when energy reached zero. Out for RESPAWN_TIME seconds,
+## then respawns with a short shield.
 func on_tagged(by: Actor) -> void:
 	is_out = true
 	times_tagged += 1
 	last_tagged_by = by
 	respawn_left = RESPAWN_TIME
 	velocity = Vector3.ZERO
+	hp = 0.0
 	Effects.burst(match_node, get_chest_position(), team_color.lightened(0.3), 36, 6.0)
 	Effects.ring(match_node, global_position + Vector3(0, 0.1, 0), team_color, 2.5, 0.6)
 	model.visible = false
@@ -285,9 +369,14 @@ func on_tagged(by: Actor) -> void:
 
 func respawn() -> void:
 	is_out = false
+	set_crouch(false)
 	global_position = match_node.get_spawn_point(self) if match_node else Vector3(0, 1, 0)
 	velocity = Vector3.ZERO
 	shield_time = SHIELD_TIME
+	hp = Weapons.MAX_HP
+	for i in ammo.size():
+		ammo[i] = int(Weapons.DEFS[i].mag)
+	reload_left = 0.0
 	model.visible = true
 	if name_label:
 		name_label.visible = true
@@ -300,6 +389,10 @@ func respawn() -> void:
 
 
 func on_respawned() -> void:
+	pass
+
+
+func on_damaged(_by: Actor, _amount: float) -> void:
 	pass
 
 

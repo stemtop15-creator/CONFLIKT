@@ -15,13 +15,13 @@ enum State { OBJECTIVE, HOLD, CHASE, EVADE, HUNT, ROAM }
 
 const DIFF := [
 	# EASY
-	{"reaction": 0.9, "think": 1.1, "view": 15.0, "fov_cos": 0.42, "miss": 0.38, "aggr": 0.3, "speed": 0.86,
+	{"reaction": 0.9, "think": 1.1, "view": 15.0, "fov_cos": 0.42, "spread": 7.0, "aggr": 0.3, "speed": 0.86,
 	 "sprint": 0.2, "predict": 0.0, "coord": false, "max_chasers": 3, "evade": 0.05, "turn": 5.0, "hunt_noise": 9.0},
 	# NORMAL
-	{"reaction": 0.45, "think": 0.65, "view": 21.0, "fov_cos": 0.25, "miss": 0.15, "aggr": 0.5, "speed": 0.95,
+	{"reaction": 0.45, "think": 0.65, "view": 21.0, "fov_cos": 0.25, "spread": 3.5, "aggr": 0.5, "speed": 0.95,
 	 "sprint": 0.55, "predict": 0.45, "coord": true, "max_chasers": 2, "evade": 0.3, "turn": 8.0, "hunt_noise": 4.0},
 	# HARD
-	{"reaction": 0.2, "think": 0.35, "view": 28.0, "fov_cos": 0.05, "miss": 0.05, "aggr": 0.65, "speed": 1.0,
+	{"reaction": 0.2, "think": 0.35, "view": 28.0, "fov_cos": 0.05, "spread": 1.5, "aggr": 0.65, "speed": 1.0,
 	 "sprint": 0.9, "predict": 0.9, "coord": true, "max_chasers": 2, "evade": 0.6, "turn": 12.0, "hunt_noise": 1.0},
 ]
 
@@ -52,6 +52,10 @@ var _evade_timer := 0.0
 var _unreachable: Dictionary = {}    # key -> time until which it is ignored
 var _now := 0.0
 var _nav_ready := false
+var _fire_target: Actor = null
+var _crouch_wish := false
+var _strafe := 1.0
+var _strafe_timer := 0.0
 
 
 func setup_bot(p_match: Node, p_team: int, p_color: Color, p_variant: int, p_name: String, p_difficulty: int) -> void:
@@ -86,7 +90,7 @@ func _physics_process(delta: float) -> void:
 	_update_facing(dir, delta)
 	move_actor(dir, _sprint_wish, _jump_wish, delta)
 	_jump_wish = false
-	_try_tags()
+	_try_fire()
 	_check_stuck(delta, dir)
 
 
@@ -104,7 +108,7 @@ func _think() -> void:
 		dist_enemy = global_position.distance_to(visible_enemy.global_position)
 
 	# Evade: enemy very close while our tag is on cooldown (smarter bots only).
-	if visible_enemy and dist_enemy < 4.5 and tag_cooldown > 0.35 and randf() < P.evade:
+	if visible_enemy and dist_enemy < 9.0 and (reload_left > 0.3 or hp < 35.0) and randf() < P.evade:
 		threat = visible_enemy
 		_evade_timer = 1.0
 		_set_state(State.EVADE)
@@ -118,7 +122,7 @@ func _think() -> void:
 		else:
 			var goal_dist := global_position.distance_to(goal.pos)
 			var enemy_in_goal := visible_enemy.global_position.distance_to(goal.pos) < float(goal.get("radius", 4.0)) + 2.0
-			chase = enemy_in_goal or dist_enemy < 5.0 or (dist_enemy < 12.0 and randf() < P.aggr and goal_dist > 6.0)
+			chase = enemy_in_goal or dist_enemy < 10.0 or (dist_enemy < 22.0 and randf() < P.aggr and goal_dist > 6.0)
 	if aggro_actor and is_instance_valid(aggro_actor) and aggro_until > _now and aggro_actor.can_be_tagged():
 		var ad := global_position.distance_to(aggro_actor.global_position)
 		if ad < P.view and (visible_enemy == null or ad < dist_enemy + 3.0):
@@ -262,9 +266,18 @@ func _steer(delta: float) -> Vector3:
 			lead.y = 0.0
 			var aim: Vector3 = target_actor.global_position + lead
 			var d := global_position.distance_to(aim)
-			_sprint_wish = d > 3.0 and (difficulty > 0 or randf() < 0.5)
-			if d < 4.5 and has_line_of_sight(target_actor):
-				dir = (aim - global_position)
+			_sprint_wish = d > 18.0 and (difficulty > 0 or randf() < 0.5)
+			if d < 16.0 and has_line_of_sight(target_actor):
+				# In range: strafe around the target instead of running into it.
+				_strafe_timer -= delta
+				if _strafe_timer <= 0.0:
+					_strafe_timer = randf_range(0.6, 1.8)
+					_strafe = -_strafe if randf() < 0.6 else _strafe
+				var to_t := (aim - global_position)
+				to_t.y = 0.0
+				var side := to_t.normalized().cross(Vector3.UP) * _strafe
+				var close := 1.0 if d > 9.0 else (-0.6 if d < 5.0 else 0.0)
+				dir = side * 0.8 + to_t.normalized() * close
 			else:
 				_repath_timer -= delta
 				if _repath_timer <= 0.0:
@@ -295,8 +308,11 @@ func _steer(delta: float) -> Vector3:
 				_go_to(_hold_point, "")
 			dir = _path_dir() * 0.6
 			_sprint_wish = false
+			if _hold_timer > 2.8:
+				_crouch_wish = difficulty > 0 and randf() < 0.35
 		_:
 			dir = _path_dir()
+	set_crouch(_crouch_wish and state == State.HOLD and dir.length() < 0.5)
 	dir.y = 0.0
 	if dir.length() > 1.0:
 		dir = dir.normalized()
@@ -340,6 +356,8 @@ func _update_facing(dir: Vector3, delta: float) -> void:
 	var look_at_actor: Actor = null
 	if state == State.CHASE and target_actor:
 		look_at_actor = target_actor
+	elif state != State.EVADE and _fire_target:
+		look_at_actor = _fire_target
 	elif state == State.HOLD:
 		look_at_actor = _best_visible_enemy()
 	if look_at_actor:
@@ -362,22 +380,50 @@ func get_aim_direction() -> Vector3:
 	return flat
 
 
-# ================================================================= tagging
-func _try_tags() -> void:
-	if tag_cooldown > 0.0:
+# ================================================================= shooting
+func _try_fire() -> void:
+	# Pick the target: the chase target, otherwise any visible enemy in range.
+	var t: Actor = target_actor if (target_actor and is_instance_valid(target_actor) and target_actor.can_be_tagged()) else null
+	if t == null:
+		t = _best_visible_enemy()
+	_fire_target = null
+	if t == null:
+		if ammo[weapon_index] < int(weapon().mag) / 2:
+			start_reload()
 		return
-	var candidate := find_tag_target()
-	if candidate == null:
+	var d := global_position.distance_to(t.global_position)
+	# Weapon choice by distance
+	var want := 0
+	if d < 8.0:
+		want = 1
+	elif d > 26.0 and difficulty > 0:
+		want = 2
+	if want != weapon_index and reload_left <= 0.0:
+		select_weapon(want)
+	if d > float(weapon().range) * 0.95:
 		return
-	# Reaction delay still applies to opportunistic tags.
-	if not seen_since.has(candidate) or _now - float(seen_since[candidate]) < P.reaction:
+	_fire_target = t
+	if not can_fire():
 		return
-	if randf() < P.miss:
-		# Imperfect timing: the attempt is wasted and goes on cooldown.
-		tag_cooldown = TAG_COOLDOWN
-		Effects.miss_pulse(match_node, global_position + Vector3(0, 1.3, 0), get_forward(), team_color.lightened(0.3))
+	# Must be roughly facing the target and see it.
+	var to := t.global_position - global_position
+	var flat := Vector3(to.x, 0, to.z).normalized()
+	if get_forward().dot(flat) < 0.93:
 		return
-	try_tag()
+	if not has_line_of_sight_to(get_eye_position(), t.get_chest_position()):
+		return
+	if not seen_since.has(t) or _now - float(seen_since[t]) < P.reaction:
+		return
+	var aim := t.get_chest_position()
+	var spd := float(weapon().speed)
+	if spd > 0.0:
+		aim += t.velocity * (d / spd) * float(P.predict)
+	var extra: float = float(P.spread) + (1.5 if velocity.length() > 2.0 else 0.0)
+	fire_at(aim, extra)
+
+
+func on_damaged(by: Actor, _amount: float) -> void:
+	alert(by)
 
 
 # ================================================================= stuck recovery

@@ -8,7 +8,7 @@ const MENU_SCENE := "res://scenes/menu/main_menu.tscn"
 const MODES := [
 	{
 		"id": "team_score", "name": "TEAM SCORE",
-		"desc": "Two teams compete for points. Every successful tag adds a point to your team.",
+		"desc": "Two teams compete for points. Every opponent you tag out adds a point to your team.",
 		"rules": "First team to reach the target score wins. If time runs out, the higher score wins.",
 	},
 	{

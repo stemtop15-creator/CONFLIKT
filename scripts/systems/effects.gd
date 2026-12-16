@@ -117,3 +117,26 @@ static func miss_pulse(parent: Node, pos: Vector3, dir: Vector3, color: Color) -
 	t.tween_property(mi, "global_position", pos + dir * 4.0, 0.25)
 	t.tween_property(mat, "albedo_color:a", 0.0, 0.25)
 	t.chain().tween_callback(mi.queue_free)
+
+
+## Short muzzle flash.
+static func flash(parent: Node, pos: Vector3, color: Color) -> void:
+	if parent == null or not parent.is_inside_tree():
+		return
+	var mi := MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	sm.radius = 0.12
+	sm.height = 0.24
+	sm.radial_segments = 6
+	sm.rings = 3
+	var mat := _glow_mat(color.lightened(0.5), 0.95)
+	sm.material = mat
+	mi.mesh = sm
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(mi)
+	mi.global_position = pos
+	var t := mi.create_tween()
+	t.set_parallel(true)
+	t.tween_property(mi, "scale", Vector3.ONE * 2.2, 0.07)
+	t.tween_property(mat, "albedo_color:a", 0.0, 0.08)
+	t.chain().tween_callback(mi.queue_free)
