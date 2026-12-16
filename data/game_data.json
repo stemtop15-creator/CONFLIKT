@@ -1,0 +1,12 @@
+{
+	"_comment": "Reference data. The game reads its live configuration from scripts/managers/game_state.gd; this file documents the default values for designers.",
+	"tag": {"range_m": 7.0, "cone_half_angle_deg": 30, "cooldown_s": 0.9, "respawn_s": 3.0, "spawn_shield_s": 2.0},
+	"movement": {"walk_speed": 4.6, "run_speed": 7.4, "jump_velocity": 5.8, "gravity": 16.0},
+	"modes": {
+		"team_score": {"target": "team_size x 6 (15..50)", "time_s": 300},
+		"capture_point": {"target": 150, "time_s": 360, "zones": ["A", "B", "C"], "points_per_zone_per_s": 1},
+		"objective_race": {"cores_needed": 3, "relay_s": 6, "uplink_s": 40, "time_s": 420},
+		"free_for_all": {"target": 15, "time_s": 240}
+	},
+	"team_size": {"min": 2, "max": 10, "default": 5}
+}

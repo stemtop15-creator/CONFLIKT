@@ -1,0 +1,54 @@
+; Engine configuration file.
+; CONFLICT — 3D Team Arena (Godot 4.3+)
+
+config_version=5
+
+[application]
+
+config/name="CONFLICT"
+config/description="3D Team Arena / Competitive Action. Low-poly team tag game with bots."
+config/version="1.0.0"
+run/main_scene="res://scenes/menu/main_menu.tscn"
+config/features=PackedStringArray("4.3", "Forward Plus")
+boot_splash/bg_color=Color(0.03, 0.04, 0.06, 1)
+boot_splash/show_image=false
+config/icon="res://icon.svg"
+
+[autoload]
+
+Audio="*res://scripts/systems/audio_manager.gd"
+Settings="*res://scripts/systems/settings.gd"
+Stats="*res://scripts/systems/stats.gd"
+Game="*res://scripts/managers/game_state.gd"
+Scenes="*res://scripts/managers/scene_loader.gd"
+
+[display]
+
+window/size/viewport_width=1920
+window/size/viewport_height=1080
+window/size/window_width_override=1600
+window/size/window_height_override=900
+window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
+
+[layer_names]
+
+3d_physics/layer_1="world"
+3d_physics/layer_2="actors"
+
+[navigation]
+
+3d/default_cell_size=0.25
+3d/default_cell_height=0.25
+
+[physics]
+
+common/physics_ticks_per_second=60
+common/max_physics_steps_per_frame=8
+
+[rendering]
+
+lights_and_shadows/directional_shadow/size=4096
+lights_and_shadows/directional_shadow/soft_shadow_filter_quality=3
+anti_aliasing/quality/msaa_3d=2
+environment/defaults/default_clear_color=Color(0.04, 0.05, 0.07, 1)

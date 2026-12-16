@@ -1,0 +1,1 @@
+Procedural assets: every model, material and texture of CONFLICT is generated in code (see scripts/maps/map_base.gd and scripts/characters/character_model.gd). This folder is reserved for optional custom assets.

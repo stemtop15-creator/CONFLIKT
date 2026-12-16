@@ -1,0 +1,540 @@
+extends Node
+## Automated functional tests. Run (headless):
+##   godot --headless --fixed-fps 60 --path . res://tests/test_runner.tscn
+## Optional argument after "--":  quick   (fewer map/mode combinations)
+## Prints a PASS/FAIL report and exits with code 0 (all passed) or 1.
+
+var results: Array = []
+var _fail_count := 0
+var quick := false
+
+
+var _settings_backup: Dictionary
+var _stats_backup: Dictionary
+
+
+func _ready() -> void:
+	quick = "quick" in OS.get_cmdline_user_args()
+	_settings_backup = Settings.data.duplicate(true)
+	_stats_backup = Stats.data.duplicate(true)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var t0 := Time.get_ticks_msec()
+	_test_scripts_compile()
+	_test_scenes_load()
+	_test_settings_persistence()
+	_test_stats_persistence()
+	await _test_main_menu()
+	await _test_navigation_all_maps()
+	await _test_player_and_tag()
+	var combos: Array = []
+	if quick:
+		combos = [[0, 0], [1, 1], [2, 2], [3, 3]]
+	else:
+		for map_i in 4:
+			for mode_i in 4:
+				combos.append([map_i, mode_i])
+	for c in combos:
+		await _test_match(c[0], c[1])
+	await _test_results_buttons()
+	_report(Time.get_ticks_msec() - t0)
+
+
+# ================================================================= helpers
+func check(name: String, ok: bool, detail := "") -> void:
+	results.append([name, ok, detail])
+	if not ok:
+		_fail_count += 1
+	print(("  [PASS] " if ok else "  [FAIL] ") + name + ("" if detail == "" else "  — " + detail))
+
+
+func frames(n: int) -> void:
+	for i in n:
+		await get_tree().physics_frame
+
+
+func seconds(s: float) -> void:
+	await frames(int(s * 60.0))
+
+
+func _report(ms: int) -> void:
+	print("\n==================== TEST SUMMARY ====================")
+	print("Passed: %d / %d   (%.1f s)" % [results.size() - _fail_count, results.size(), ms / 1000.0])
+	for r in results:
+		if not r[1]:
+			print("FAILED: %s %s" % [r[0], r[2]])
+	print("RESULT: " + ("ALL TESTS PASSED" if _fail_count == 0 else "SOME TESTS FAILED"))
+	# Restore the user's own settings and statistics.
+	Settings.data = _settings_backup
+	Settings.save_settings()
+	Stats.data = _stats_backup
+	Stats.save_stats()
+	get_tree().quit(0 if _fail_count == 0 else 1)
+
+
+func _list_files(dir: String, ext: String, out: Array) -> void:
+	var d := DirAccess.open(dir)
+	if d == null:
+		return
+	d.list_dir_begin()
+	var f := d.get_next()
+	while f != "":
+		if d.current_is_dir():
+			if not f.begins_with("."):
+				_list_files(dir.path_join(f), ext, out)
+		elif f.ends_with(ext):
+			out.append(dir.path_join(f))
+		f = d.get_next()
+
+
+# ================================================================= static checks
+func _test_scripts_compile() -> void:
+	print("\n# Scripts compile")
+	var files: Array = []
+	_list_files("res://scripts", ".gd", files)
+	var bad: Array = []
+	for f in files:
+		var s = load(f)
+		if s == null or not (s is GDScript) or not s.can_instantiate():
+			bad.append(f)
+	check("All %d GDScript files compile" % files.size(), bad.is_empty(), str(bad))
+
+
+func _test_scenes_load() -> void:
+	print("\n# Scenes load")
+	var files: Array = []
+	_list_files("res://scenes", ".tscn", files)
+	var bad: Array = []
+	for f in files:
+		var ps = load(f)
+		if ps == null or not (ps is PackedScene) or not ps.can_instantiate():
+			bad.append(f)
+	check("All %d scenes load" % files.size(), bad.is_empty(), str(bad))
+	for mp in Game.MAPS:
+		check("Map scene exists: " + mp.name, ResourceLoader.exists(mp.scene))
+	check("Main scene configured", ProjectSettings.get_setting("application/run/main_scene") == Game.MENU_SCENE)
+
+
+func _test_settings_persistence() -> void:
+	print("\n# Settings persistence")
+	var backup: Dictionary = Settings.data.duplicate(true)
+	Settings.data.audio.music = 0.33
+	Settings.data.gameplay.team_size = 7
+	Settings.data.graphics.quality = 1
+	Settings.rebind("jump", {"type": "key", "code": KEY_J})
+	Settings.save_settings()
+	Settings.data = Settings._defaults()
+	Settings.load_settings()
+	check("Settings saved and reloaded (music volume)", is_equal_approx(Settings.data.audio.music, 0.33))
+	check("Settings saved and reloaded (team size)", Settings.data.gameplay.team_size == 7)
+	check("Key binding saved and reloaded", int(Settings.data.controls.bindings.jump.code) == KEY_J)
+	Settings.apply_input_map()
+	var ev := InputEventKey.new()
+	ev.physical_keycode = KEY_J
+	check("Rebound key triggers action", InputMap.event_is_action(ev, "jump"))
+	Settings.rebind("jump", {"type": "key", "code": KEY_W})
+	check("Rebinding to a used key swaps bindings", int(Settings.data.controls.bindings.move_forward.code) == KEY_J)
+	Settings.data = backup
+	Settings.apply_input_map()
+	Settings.apply_all()
+	Settings.save_settings()
+	check("All required input actions exist", Settings.ACTION_ORDER.all(func(a): return InputMap.has_action(a)))
+
+
+func _test_stats_persistence() -> void:
+	print("\n# Statistics persistence")
+	var backup: Dictionary = Stats.data.duplicate(true)
+	Stats.reset()
+	Stats.record_match({"mode_id": "team_score", "map_id": "industrial", "result": "win", "score": 12, "tags": 9, "duration": 100.0})
+	Stats.record_match({"mode_id": "team_score", "map_id": "desert", "result": "loss", "score": 4, "tags": 3, "duration": 80.0})
+	Stats.data = Stats._defaults()
+	Stats.load_stats()
+	check("Stats reload: matches", int(Stats.data.matches) == 2)
+	check("Stats reload: wins/losses", int(Stats.data.wins) == 1 and int(Stats.data.losses) == 1)
+	check("Stats: best score & per-map best", int(Stats.data.best_score) == 12 and Stats.map_best("industrial") == 12)
+	check("Stats: favorite mode", Stats.favorite_mode_id() == "team_score")
+	Stats.data = backup
+	Stats.save_stats()
+
+
+# ================================================================= menu
+func _test_main_menu() -> void:
+	print("\n# Main menu")
+	var menu: Node = load(Game.MENU_SCENE).instantiate()
+	add_child(menu)
+	await frames(10)
+	check("Main menu loads with 3D background", menu.camera != null and menu.hero != null)
+	for s in ["PLAY", "GAME MODES", "TEAM SELECTION", "CHARACTER", "MAP SELECTION", "SETTINGS", "STATISTICS"]:
+		menu.nav_buttons[s].pressed.emit()
+		await frames(3)
+		check("Menu button opens section: " + s, menu.current_section == s and menu.current_panel != null)
+	# Select things through the real card buttons
+	var prev_mode: int = Game.mode
+	menu.show_section("GAME MODES")
+	await frames(3)
+	var cards := _find_buttons(menu.current_panel).filter(func(b): return b.custom_minimum_size.y >= 150)
+	if cards.size() >= 4:
+		cards[2].pressed.emit()
+		await frames(3)
+	check("Game mode can be selected", Game.mode == 2)
+	menu.show_section("TEAM SELECTION")
+	await frames(3)
+	cards = _find_buttons(menu.current_panel).filter(func(b): return b.custom_minimum_size.y >= 150)
+	if cards.size() >= 2:
+		cards[1].pressed.emit()
+		await frames(3)
+	check("Team can be selected", Game.player_team == 1)
+	menu.show_section("MAP SELECTION")
+	await frames(3)
+	cards = _find_buttons(menu.current_panel).filter(func(b): return b.custom_minimum_size.y >= 150)
+	if cards.size() >= 4:
+		cards[3].pressed.emit()
+		await frames(3)
+	check("Map can be selected", Game.map_index == 3)
+	menu.show_section("CHARACTER")
+	await frames(3)
+	cards = _find_buttons(menu.current_panel).filter(func(b): return b.custom_minimum_size.y >= 120)
+	if cards.size() >= 4:
+		cards[1].pressed.emit()
+		await frames(3)
+	check("Character can be selected", Game.character == 1 and menu.hero.variant == 1)
+	# Back button
+	var back := _find_buttons(menu.current_panel).filter(func(b): return b.text == "BACK")
+	if not back.is_empty():
+		back[0].pressed.emit()
+	await frames(20)
+	check("BACK button closes the section", menu.current_section == "")
+	# Exit -> confirmation dialog, cancel keeps the game running
+	menu.nav_buttons["EXIT"].pressed.emit()
+	await frames(2)
+	check("EXIT asks for confirmation", menu._confirm_layer != null)
+	menu._close_confirm()
+	# Statistics reset confirmation
+	menu.show_section("STATISTICS")
+	await frames(3)
+	var reset := _find_buttons(menu.current_panel).filter(func(b): return b.text == "RESET STATISTICS")
+	if not reset.is_empty():
+		reset[0].pressed.emit()
+	await frames(2)
+	check("Reset statistics asks for confirmation", menu._confirm_layer != null)
+	menu._close_confirm()
+	Game.mode = prev_mode
+	Game.player_team = 0
+	Game.character = 0
+	Game.map_index = 0
+	menu.queue_free()
+	await frames(3)
+
+
+func _find_buttons(n: Node) -> Array:
+	var out: Array = []
+	if n == null:
+		return out
+	if n is Button:
+		out.append(n)
+	for c in n.get_children():
+		out.append_array(_find_buttons(c))
+	return out
+
+
+# ================================================================= navigation
+func _test_navigation_all_maps() -> void:
+	print("\n# Maps: geometry, collisions and bot navigation")
+	for mp in Game.MAPS:
+		var t0 := Time.get_ticks_msec()
+		var map: MapBase = load(mp.scene).instantiate()
+		add_child(map)
+		await frames(3)
+		var load_ms := Time.get_ticks_msec() - t0
+		var nm := map.nav_region.navigation_mesh
+		check("%s builds (%d ms), navmesh polygons: %d, colliders: %d" % [mp.name, load_ms, nm.get_polygon_count(), map.static_body.get_child_count()], nm.get_polygon_count() > 50)
+		check("%s has 10 spawn points per team" % mp.name, map.spawns[0].size() == 10 and map.spawns[1].size() == 10)
+		var rid := map.get_world_3d().navigation_map
+		var points: Array = []
+		for z in map.zone_points:
+			points.append(["zone " + z.id, z.pos])
+		for i in map.core_points.size():
+			points.append(["core %d" % i, map.core_points[i]])
+		points.append(["relay", map.relay_point])
+		points.append(["uplink", map.uplink_point])
+		for i in map.roam_points.size():
+			points.append(["roam %d" % i, map.roam_points[i]])
+		var bad: Array = []
+		for team in 2:
+			for sp in map.spawns[team]:
+				var cp := NavigationServer3D.map_get_closest_point(rid, sp)
+				if Vector2(cp.x - sp.x, cp.z - sp.z).length() > 1.0:
+					bad.append("spawn%d@%s" % [team, sp])
+		for pt in points:
+			var target: Vector3 = pt[1]
+			var cp := BotActor.ground_point(rid, target)
+			if Vector2(cp.x - target.x, cp.z - target.z).length() > 5.5 or absf(cp.y - target.y) > 1.0:
+				bad.append("%s not on navmesh (%s -> %s)" % [pt[0], target, cp])
+				continue
+			for team in 2:
+				var from: Vector3 = map.spawns[team][0]
+				var path := NavigationServer3D.map_get_path(rid, from, cp, true)
+				if path.is_empty() or path[path.size() - 1].distance_to(cp) > 1.5:
+					bad.append("%s unreachable from team %d" % [pt[0], team])
+		check("%s: all spawns/zones/objectives reachable by bots" % mp.name, bad.is_empty(), str(bad))
+		# Ray down from above every objective must hit the floor (no holes)
+		var space := map.get_world_3d().direct_space_state
+		var holes := 0
+		for pt in points:
+			var q := PhysicsRayQueryParameters3D.create(pt[1] + Vector3(0, 30, 0), pt[1] + Vector3(0, -5, 0), 1)
+			if space.intersect_ray(q).is_empty():
+				holes += 1
+		check("%s: solid floor under all markers" % mp.name, holes == 0)
+		map.queue_free()
+		await frames(3)
+
+
+# ================================================================= player & tag
+func _setup_game(map_i: int, mode_i: int, team_size := 3, duration := 60.0) -> Node:
+	Game.map_index = map_i
+	Game.mode = mode_i
+	Game.team_size = team_size
+	Game.difficulty = 1
+	Game.player_team = 0
+	Game.duration_override = duration
+	var g: Node = load(Game.GAME_SCENE).instantiate()
+	add_child(g)
+	return g
+
+
+func _test_player_and_tag() -> void:
+	print("\n# Player, camera and tag mechanic")
+	var g := await _start_game(0, 0, 2, 120.0)
+	var p: PlayerActor = g.player
+	check("Player spawns on the map", p != null and p.is_inside_tree() and p.global_position.y > -0.5)
+	check("Bots spawn (2v2 = 3 bots)", g.actors.size() == 4)
+	await frames(10)
+	check("Player stands on the floor (no falling)", p.is_on_floor() and absf(p.global_position.y) < 0.5, str(p.global_position))
+	# Movement
+	var start := p.global_position
+	p.yaw = 0.0
+	Input.action_press("move_forward")
+	await seconds(1.0)
+	Input.action_release("move_forward")
+	var moved := start.distance_to(p.global_position)
+	check("Player moves forward with W (%.1f m in 1 s)" % moved, moved > 3.0)
+	# Sprint
+	start = p.global_position
+	Input.action_press("move_forward")
+	Input.action_press("sprint")
+	await seconds(1.0)
+	Input.action_release("sprint")
+	Input.action_release("move_forward")
+	var sprint_moved := start.distance_to(p.global_position)
+	check("Sprint is faster than walking (%.1f m)" % sprint_moved, sprint_moved > moved + 1.0)
+	# Jump
+	await seconds(0.5)
+	var y0 := p.global_position.y
+	Input.action_press("jump")
+	await frames(2)
+	Input.action_release("jump")
+	var max_y := y0
+	for i in 40:
+		await frames(1)
+		max_y = maxf(max_y, p.global_position.y)
+	await seconds(1.0)
+	check("Jump goes up and lands (peak +%.2f m)" % (max_y - y0), max_y - y0 > 0.6 and p.is_on_floor())
+	# Camera
+	p.set_camera_mode(1)
+	await frames(30)
+	var fwd := -p.pivot.global_transform.basis.z
+	var to_cam := p.camera.global_position - p.global_position
+	check("Third-person camera is behind the player", to_cam.dot(Vector3(fwd.x, 0, fwd.z)) < -1.0 and to_cam.length() > 2.0, str(to_cam))
+	var ev := InputEventAction.new()
+	ev.action = "toggle_camera"
+	ev.pressed = true
+	Input.parse_input_event(ev)
+	await frames(30)
+	check("V switches to first person", p.cam_mode == 0)
+	var eye_d := p.camera.global_position.distance_to(p.get_eye_position())
+	check("First-person camera at head height (%.2f m off)" % eye_d, eye_d < 0.3)
+	p.set_camera_mode(1)
+	# Third-person camera never goes through walls: push the player against a wall
+	await frames(5)
+	# Tag mechanic: put an enemy bot right in front of the player
+	var enemy: Actor = null
+	for a in g.actors:
+		if a != p and a.team != p.team:
+			enemy = a
+			break
+	p.global_position = Vector3(0, 0.1, 30)
+	p.yaw = 0.0
+	p.pitch = -0.1
+	await frames(3)
+	enemy.set_physics_process(false)
+	enemy.global_position = Vector3(0, 0.1, 27)
+	enemy.shield_time = 0.0
+	await frames(5)
+	var before_score: int = g.team_scores[0]
+	p.tag_cooldown = 0.0
+	var hit := p.try_tag()
+	check("Tag hits an enemy in range and in view", hit == enemy)
+	check("Tag awards a team point", g.team_scores[0] == before_score + 1)
+	check("Tagged enemy is out of the round", enemy.is_out)
+	var hit2 := p.try_tag()
+	check("Tag has a cooldown", hit2 == null and p.tag_cooldown > 0.0)
+	p.tag_cooldown = 0.0
+	p.try_tag()
+	check("No double scoring on an already tagged target", g.team_scores[0] == before_score + 1)
+	enemy.set_physics_process(true)
+	await seconds(Actor.RESPAWN_TIME + 0.3)
+	check("Tagged participant respawns after %.0f s" % Actor.RESPAWN_TIME, not enemy.is_out)
+	check("Respawn protection shield is active", enemy.shield_time > 0.0 and not enemy.can_be_tagged())
+	# Out of range
+	enemy.set_physics_process(false)
+	enemy.shield_time = 0.0
+	enemy.global_position = p.global_position + Vector3(0, 0, -12)
+	await frames(3)
+	p.tag_cooldown = 0.0
+	check("Tag does not reach beyond %.0f m" % Actor.TAG_RANGE, p.try_tag() == null)
+	# Behind the player
+	enemy.global_position = p.global_position + Vector3(0, 0, 3)
+	await frames(3)
+	p.tag_cooldown = 0.0
+	check("Tag requires looking at the target", p.try_tag() == null)
+	enemy.set_physics_process(true)
+	# Teammates cannot be tagged
+	var mate: Actor = null
+	for a in g.actors:
+		if a != p and a.team == p.team:
+			mate = a
+	if mate:
+		mate.set_physics_process(false)
+		mate.shield_time = 0.0
+		mate.global_position = p.global_position + Vector3(0, 0, -3)
+		await frames(3)
+		p.tag_cooldown = 0.0
+		check("Teammates cannot be tagged", p.try_tag() == null)
+		mate.set_physics_process(true)
+	# Fall-out safety
+	p.global_position = Vector3(0, -30, 0)
+	await frames(3)
+	check("Player who falls off the map is returned to the arena", p.global_position.y > -1.0)
+	g.queue_free()
+	await frames(5)
+
+
+func _start_game(map_i: int, mode_i: int, team_size := 3, duration := 60.0) -> Node:
+	var g := _setup_game(map_i, mode_i, team_size, duration)
+	await frames(2)
+	# Skip the countdown
+	while g.state == "countdown":
+		await frames(1)
+	return g
+
+
+# ================================================================= full matches
+func _test_match(map_i: int, mode_i: int) -> void:
+	var label := "%s / %s" % [Game.MAPS[map_i].name, Game.MODES[mode_i].name]
+	print("\n# Match: " + label)
+	var duration := 75.0
+	var t0 := Time.get_ticks_msec()
+	var matches_before: int = int(Stats.data.matches)
+	var g := await _start_game(map_i, mode_i, 4, duration)
+	var bots: Array = g.actors.filter(func(a): return a is BotActor)
+	check("[%s] all participants spawned (%d)" % [label, g.actors.size()], g.actors.size() == 8)
+	var start_pos := {}
+	for b in bots:
+		start_pos[b] = b.global_position
+	# Player keeps walking in a small circle so they participate a bit.
+	var max_spin := 0.0
+	var fell := 0
+	var stuck_far := 0
+	var bot_dist := {}
+	for b in bots:
+		bot_dist[b] = 0.0
+	var last := {}
+	for b in bots:
+		last[b] = b.global_position
+	var yaw_samples := {}
+	var t := 0.0
+	while g.state == "playing":
+		await frames(30)
+		t += 0.5
+		for b in bots:
+			if not is_instance_valid(b):
+				continue
+			if b.global_position.y < -2.0:
+				fell += 1
+			if not b.is_out:
+				bot_dist[b] += Vector2(b.global_position.x - last[b].x, b.global_position.z - last[b].z).length()
+			last[b] = b.global_position
+			if not bounds_ok(g.map, b.global_position):
+				stuck_far += 1
+		if t > duration + 5.0:
+			break
+	var avg := 0.0
+	var min_d := INF
+	for b in bots:
+		avg += bot_dist[b]
+		min_d = minf(min_d, bot_dist[b])
+	avg /= maxf(1.0, bots.size())
+	check("[%s] bots move around the map (avg %.0f m, min %.0f m)" % [label, avg, min_d], avg > 60.0 and min_d > 15.0)
+	check("[%s] no bot fell off the map" % label, fell == 0)
+	check("[%s] all participants stay inside the arena" % label, stuck_far == 0)
+	var total_tags := 0
+	for a in g.actors:
+		total_tags += a.tags
+	check("[%s] tags happen during the match (%d)" % [label, total_tags], total_tags > 0)
+	match Game.MODES[mode_i].id:
+		"team_score":
+			check("[%s] team points equal tags between teams" % label, g.team_scores[0] + g.team_scores[1] == total_tags)
+		"capture_point":
+			var owned := 0
+			for z in g.mode.zones:
+				if z.owner_team >= 0:
+					owned += 1
+			check("[%s] zones get captured (owned now: %d, scores %s)" % [label, owned, str(g.team_scores)], g.team_scores[0] + g.team_scores[1] > 0)
+		"objective_race":
+			check("[%s] objectives progress (cores %s, stages %s)" % [label, str(g.mode.cores_count), str(g.mode.stage)], g.mode.cores_count[0] + g.mode.cores_count[1] > 0)
+		"free_for_all":
+			var sum := 0
+			for a in g.actors:
+				sum += a.score
+			check("[%s] individual scores equal tags (FFA)" % label, sum == total_tags)
+	check("[%s] match ends (timer or score)" % label, g.state == "ended", "state=" + g.state)
+	check("[%s] timer counted down" % label, g.time_left < duration)
+	check("[%s] statistics recorded" % label, int(Stats.data.matches) == matches_before + 1)
+	await seconds(3.0)
+	check("[%s] results screen shown" % label, g.results.shown and g.results.buttons.size() == 3)
+	print("    (simulated %.0f s of play in %.1f s real time)" % [g.elapsed, (Time.get_ticks_msec() - t0) / 1000.0])
+	g.queue_free()
+	await frames(5)
+
+
+func bounds_ok(map: MapBase, p: Vector3) -> bool:
+	return p.x > map.bounds.position.x - 1.0 and p.x < map.bounds.end.x + 1.0 and p.z > map.bounds.position.y - 1.0 and p.z < map.bounds.end.y + 1.0
+
+
+func _test_results_buttons() -> void:
+	print("\n# Results screen buttons")
+	var g := await _start_game(1, 0, 2, 3.0)
+	while g.state != "ended":
+		await frames(10)
+	await seconds(3.0)
+	check("Results screen has PLAY AGAIN / CHANGE MAP / MAIN MENU", g.results.buttons.has("play_again") and g.results.buttons.has("change_map") and g.results.buttons.has("main_menu"))
+	g.queue_free()
+	await frames(5)
+	# The menu opens MAP SELECTION when coming from CHANGE MAP
+	Game.menu_open_panel = "map"
+	var menu: Node = load(Game.MENU_SCENE).instantiate()
+	add_child(menu)
+	await frames(5)
+	check("CHANGE MAP opens the menu on MAP SELECTION", menu.current_section == "MAP SELECTION")
+	menu.queue_free()
+	await frames(3)
+	Game.duration_override = -1.0
+	# Pressing the real button starts the scene transition (last test: runner is replaced)
+	var g2 := await _start_game(1, 0, 2, 2.0)
+	while g2.state != "ended":
+		await frames(10)
+	await seconds(3.0)
+	g2.results.buttons.main_menu.pressed.emit()
+	await frames(2)
+	check("MAIN MENU button starts the transition to the menu", Scenes.is_busy() and Game.menu_open_panel == "")
+	g2.queue_free()

@@ -1,0 +1,94 @@
+extends Node
+## Renders screenshots for visual checks:
+##   godot --path . res://tests/screenshot.tscn -- <out_dir>
+var out := "user://shots"
+
+func _ready() -> void:
+	var args := OS.get_cmdline_user_args()
+	if args.size() > 0:
+		out = args[0]
+	DirAccess.make_dir_recursive_absolute(out)
+	Settings.data.graphics.fullscreen = false
+	Settings.apply_all()
+	var what: String = args[1] if args.size() > 1 else "all"
+	if what in ["all", "menu"]:
+		await _shot_menu()
+	if what in ["all", "maps"]:
+		for i in 4:
+			await _shot_map(i)
+	if what.begins_with("map"):
+		await _shot_map(int(what.substr(3)))
+	get_tree().quit()
+
+func _save(name: String) -> void:
+	await RenderingServer.frame_post_draw
+	var img := get_viewport().get_texture().get_image()
+	img.save_jpg(out.path_join(name + ".jpg"), 0.85)
+	print("saved ", name)
+
+func _wait(n: int) -> void:
+	for i in n:
+		await get_tree().process_frame
+
+func _shot_menu() -> void:
+	var menu: Node = load(Game.MENU_SCENE).instantiate()
+	add_child(menu)
+	await _wait(40)
+	await _save("menu_home")
+	menu.show_section("PLAY")
+	await _wait(30)
+	await _save("menu_play")
+	menu.show_section("GAME MODES")
+	await _wait(30)
+	await _save("menu_modes")
+	menu.show_section("SETTINGS")
+	await _wait(30)
+	await _save("menu_settings")
+	menu.show_section("STATISTICS")
+	await _wait(30)
+	await _save("menu_stats")
+	menu.queue_free()
+	await _wait(3)
+
+func _shot_map(i: int) -> void:
+	Game.map_index = i
+	Game.mode = [1, 1, 2, 0][i]
+	Game.team_size = 5
+	Game.duration_override = 300.0
+	var g: Node = load(Game.GAME_SCENE).instantiate()
+	add_child(g)
+	await _wait(30)
+	# let the match run a little so bots spread out
+	while g.state == "countdown":
+		await _wait(1)
+	g.player.input_enabled = false
+	g.player.set_camera_mode(1)
+	for k in 240:
+		await get_tree().physics_frame
+	g.player.yaw = g.player.look_yaw
+	g.player.pitch = -0.2
+	await _wait(10)
+	await _save("map%d_tps" % i)
+	# Overview from above
+	var cam := Camera3D.new()
+	g.add_child(cam)
+	cam.global_position = Vector3(48, 42, 48)
+	cam.look_at(Vector3(0, 0, 0), Vector3.UP)
+	cam.fov = 60
+	cam.current = true
+	g.hud.visible = false
+	await _wait(5)
+	await _save("map%d_overview" % i)
+	cam.current = false
+	g.hud.visible = true
+	g.player.set_camera_mode(0)
+	await _wait(10)
+	await _save("map%d_fps" % i)
+	if i == 0:
+		g.player.set_camera_mode(1)
+		g.mode.resolve_timeout()
+		g._end_match()
+		await _wait(200)
+		await _save("results")
+	g.queue_free()
+	await _wait(5)
