@@ -44,10 +44,10 @@ func show_results(p_match: Node) -> void:
 	v.add_child(win)
 	var info := ""
 	if m.is_ffa():
-		info = "Your score: %d   •   " % m.player.score
+		info = tr("Your score: %d") % m.player.score + "   •   "
 	else:
-		info = "Final score  %s  %s : %s  %s   •   " % [Game.TEAM_SHORT[0], m.mode.score_text(0), m.mode.score_text(1), Game.TEAM_SHORT[1]]
-	info += "Duration %s   •   %s   •   %s   •   %s" % [UIKit.format_time(m.elapsed), m.mode.title, m.map_data().name, Game.DIFFICULTIES[Game.difficulty]]
+		info = "%s  %s  %s : %s  %s   •   " % [tr("Final score"), Game.TEAM_SHORT[0], m.mode.score_text(0), m.mode.score_text(1), Game.TEAM_SHORT[1]]
+	info += tr("Duration %s") % UIKit.format_time(m.elapsed) + "   •   %s   •   %s   •   %s" % [m.mode.title, m.map_data().name, tr(Game.DIFFICULTIES[Game.difficulty])]
 	var il := UIKit.label(info, 18, UIKit.MUTED, true)
 	il.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(il)
@@ -87,12 +87,29 @@ func show_results(p_match: Node) -> void:
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
 	row.add_theme_constant_override("separation", 18)
 	v.add_child(row)
-	buttons.play_again = UIKit.button("PLAY AGAIN", func() -> void: Game.start_match(), Vector2(260, 58))
-	buttons.change_map = UIKit.button("CHANGE MAP", func() -> void: Game.go_to_menu("map"), Vector2(260, 58))
-	buttons.main_menu = UIKit.button("MAIN MENU", func() -> void: Game.go_to_menu(), Vector2(260, 58))
+	if Net.is_online and Net.is_host:
+		buttons.play_again = UIKit.button("PLAY AGAIN", func() -> void: Net.start_match(), Vector2(260, 58))
+		buttons.change_map = UIKit.button("BACK TO LOBBY", func() -> void: Net.back_to_lobby(), Vector2(260, 58))
+		buttons.main_menu = UIKit.button("CLOSE SERVER", func() -> void:
+			Net.leave()
+			Game.go_to_menu("multiplayer"), Vector2(260, 58))
+	elif Net.is_online:
+		buttons.play_again = UIKit.button("WAITING FOR HOST…", Callable(), Vector2(260, 58))
+		buttons.play_again.disabled = true
+		buttons.change_map = UIKit.button("STAY IN LOBBY", Callable(), Vector2(260, 58))
+		buttons.change_map.disabled = true
+		buttons.main_menu = UIKit.button("LEAVE", func() -> void:
+			Net.leave()
+			Game.go_to_menu("multiplayer"), Vector2(260, 58))
+	else:
+		buttons.play_again = UIKit.button("PLAY AGAIN", func() -> void: Game.start_match(), Vector2(260, 58))
+		buttons.change_map = UIKit.button("CHANGE MAP", func() -> void: Game.go_to_menu("map"), Vector2(260, 58))
+		buttons.main_menu = UIKit.button("MAIN MENU", func() -> void: Game.go_to_menu(), Vector2(260, 58))
 	row.add_child(buttons.play_again)
 	row.add_child(buttons.change_map)
 	row.add_child(buttons.main_menu)
+	if not Input.get_connected_joypads().is_empty():
+		buttons.play_again.grab_focus.call_deferred()
 	# Entrance animation
 	root.modulate.a = 0.0
 	panel.scale = Vector2.ONE * 0.94
@@ -127,7 +144,7 @@ func _build_xp(v: VBoxContainer) -> void:
 	bv.add_child(bar)
 	var before: Dictionary = Stats.level_info(int(xr.xp_before))
 	var after: Dictionary = Stats.level_info()
-	lvl.text = "LEVEL %d  •  %s" % [int(after.level), Stats.title()]
+	lvl.text = tr("LEVEL %d") % int(after.level) + "  •  " + Stats.title()
 	bar.max_value = float(before.need)
 	bar.value = float(before.into)
 	var t := create_tween()
@@ -140,7 +157,9 @@ func _build_xp(v: VBoxContainer) -> void:
 			Audio.play("objective"))
 	t.tween_property(bar, "value", float(after.into), 0.7)
 	if int(xr.new_level) > int(xr.old_level):
-		var up := UIKit.label("LEVEL UP!  %d  >  %d" % [int(xr.old_level), int(xr.new_level)], 22, Color(0.5, 1.0, 0.6), true)
+		var up := UIKit.label(tr("LEVEL UP!  %d  >  %d") % [int(xr.old_level), int(xr.new_level)], 22, Color(0.5, 1.0, 0.6), true)
 		bv.add_child(up)
 	for u in xr.unlocked:
-		bv.add_child(UIKit.label("UNLOCKED: %s TRIM  (CHARACTER menu)" % u, 18, UIKit.ACCENT, true))
+		bv.add_child(UIKit.label(tr("UNLOCKED: %s TRIM  (CHARACTER menu)") % u, 18, UIKit.ACCENT, true))
+	for id in m.achievements_new:
+		bv.add_child(UIKit.label(tr("ACHIEVEMENT: %s") % Game.achievement_name(id), 18, UIKit.GOLD, true))

@@ -48,6 +48,7 @@ var _jump_wish := false
 var _stuck_timer := 0.0
 var _stuck_pos := Vector3.ZERO
 var _stuck_count := 0
+var _idle_checks := 0
 var _evade_timer := 0.0
 var _unreachable: Dictionary = {}    # key -> time until which it is ignored
 var _now := 0.0
@@ -99,6 +100,9 @@ func _think() -> void:
 	_update_perception()
 	var mode = match_node.mode
 	goal = mode.get_bot_goal(self)
+	var order: Dictionary = match_node.order_goal(self)
+	if not order.is_empty():
+		goal = order
 	if not goal.is_empty() and _unreachable.get(goal.get("key", ""), 0.0) > _now:
 		goal = {}
 
@@ -446,6 +450,17 @@ func _check_stuck(delta: float, dir: Vector3) -> void:
 	var moved := Vector2(global_position.x - _stuck_pos.x, global_position.z - _stuck_pos.z).length()
 	_stuck_pos = global_position
 	var wants_move := dir.length() > 0.3 and state != State.HOLD
+	# Watchdog: a bot that has not moved for ~5 s
+	# while roaming or hunting (e.g. an empty path) picks a fresh roam destination.
+	if moved <= 0.5 and (state == State.ROAM or state == State.HUNT):
+		_idle_checks += 1
+		if _idle_checks >= 4:
+			_idle_checks = 0
+			_dest = Vector3.INF
+			_go_to(match_node.random_roam_point(), "")
+			_think_timer = 0.0
+	else:
+		_idle_checks = 0
 	if not wants_move or moved > 0.5:
 		_stuck_count = 0
 		return

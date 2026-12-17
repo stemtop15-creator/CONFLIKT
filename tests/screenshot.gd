@@ -16,7 +16,9 @@ func _ready() -> void:
 	if what in ["all", "maps"]:
 		for i in 4:
 			await _shot_map(i)
-	if what.begins_with("map"):
+	if what == "new":
+		await _shot_new()
+	if what.begins_with("map") and what != "maps":
 		await _shot_map(int(what.substr(3)))
 	get_tree().quit()
 
@@ -97,3 +99,36 @@ func _shot_map(i: int) -> void:
 		await _save("results")
 	g.queue_free()
 	await _wait(5)
+
+
+## Russian menu + night/rain match.
+func _shot_new() -> void:
+	Settings.data.gameplay.language = "ru"
+	Settings.apply_ui()
+	var menu: Node = load(Game.MENU_SCENE).instantiate()
+	add_child(menu)
+	await _wait(40)
+	await _save("ru_menu_home")
+	menu.show_section("MATCH RULES")
+	await _wait(30)
+	await _save("ru_menu_rules")
+	menu.show_section("MULTIPLAYER")
+	await _wait(30)
+	await _save("ru_menu_multiplayer")
+	menu.queue_free()
+	await _wait(3)
+	Settings.data.rules.time_of_day = 3
+	Settings.data.rules.weather = 1
+	Game.map_index = 2
+	Game.mode = 1
+	Game.team_size = 4
+	Game.duration_override = 300.0
+	var g: Node = load(Game.GAME_SCENE).instantiate()
+	add_child(g)
+	await _wait(400)
+	g.player.cam_mode = 1
+	await _wait(20)
+	await _save("ru_night_rain_tps")
+	g.queue_free()
+	Settings.data.rules = Settings._defaults().rules
+	Settings.data.gameplay.language = "en"

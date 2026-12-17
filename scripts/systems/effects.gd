@@ -255,6 +255,20 @@ static func ambient(kind: String) -> CPUParticles3D:
 			p.angular_velocity_min = -90.0
 			p.angular_velocity_max = 90.0
 			p.amount = 90
+		"rain":
+			mesh.size = Vector2(0.015, 0.55)
+			mat.billboard_mode = BaseMaterial3D.BILLBOARD_FIXED_Y
+			mat.albedo_color = Color(0.75, 0.82, 0.95, 0.45)
+			p.direction = Vector3(0.05, -1, 0.02)
+			p.spread = 2.0
+			p.initial_velocity_min = 16.0
+			p.initial_velocity_max = 20.0
+			p.gravity = Vector3(0, -6, 0)
+			p.lifetime = 1.2
+			p.preprocess = 1.2
+			p.amount = 1400
+			p.emission_box_extents = Vector3(16, 1, 16)
+			p.position = Vector3(0, 9, 0)
 		"embers":
 			mesh.size = Vector2(0.04, 0.04)
 			mat.albedo_color = Color(1.0, 0.75, 0.45, 0.85)

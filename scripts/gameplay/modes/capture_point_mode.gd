@@ -74,11 +74,30 @@ func _on_owner_changed(z: CaptureZone, before: int) -> void:
 			if not a.is_out and a.team == z.owner_team and z.contains(a.global_position):
 				a.score += 5
 				a.captures += 1
-		m.announce("%s CAPTURED ZONE %s" % [Game.TEAM_SHORT[z.owner_team], z.zone_id], Game.TEAM_COLORS[z.owner_team])
-		Effects.ring(m, z.global_position + Vector3(0, 0.2, 0), Game.TEAM_COLORS[z.owner_team], z.radius * 1.4, 0.8)
+		m.announce(tr("%s CAPTURED ZONE %s") % [Game.TEAM_SHORT[z.owner_team], z.zone_id], Game.team_color(z.owner_team))
+		Effects.ring(m, z.global_position + Vector3(0, 0.2, 0), Game.team_color(z.owner_team), z.radius * 1.4, 0.8)
 		Audio.play("capture" if z.owner_team == m.player.team else "zone_lost", -2.0)
 	elif before >= 0:
-		m.announce("ZONE %s NEUTRALIZED" % z.zone_id, Color(0.9, 0.9, 0.9))
+		m.announce(tr("ZONE %s NEUTRALIZED") % z.zone_id, Color(0.9, 0.9, 0.9))
+
+
+func net_state() -> Dictionary:
+	var z := []
+	for zone in zones:
+		z.append([zone.capture, zone.owner_team, zone.contested])
+	return {"z": z}
+
+
+func apply_net_state(d: Dictionary) -> void:
+	var z: Array = d.get("z", [])
+	for i in mini(z.size(), zones.size()):
+		var before := zones[i].owner_team
+		zones[i].capture = float(z[i][0])
+		zones[i].owner_team = int(z[i][1])
+		zones[i].contested = bool(z[i][2])
+		zones[i].update_visual()
+		if before != zones[i].owner_team and zones[i].owner_team >= 0:
+			Audio.play("capture" if zones[i].owner_team == m.player.team else "zone_lost", -2.0)
 
 
 func on_tag(tagger: Actor, target: Actor) -> void:
@@ -139,7 +158,7 @@ func _goal_for(z: CaptureZone) -> Dictionary:
 func _assigned_count(z: CaptureZone, except) -> int:
 	var n := 0
 	for a in m.actors:
-		if a != except and not a.is_player and a.team == except.team and a.assigned_key == "zone_" + z.zone_id:
+		if a != except and a is BotActor and a.team == except.team and a.assigned_key == "zone_" + z.zone_id:
 			n += 1
 	return n
 
@@ -156,11 +175,11 @@ func player_hint() -> String:
 	for z in zones:
 		if z.contains(m.player.global_position):
 			if z.contested:
-				return "Zone %s is contested — tag the opponents!" % z.zone_id
+				return tr("Zone %s is contested — tag the opponents!") % z.zone_id
 			if z.owner_team != m.player.team:
-				return "Capturing zone %s…" % z.zone_id
-			return "Holding zone %s" % z.zone_id
-	return "Capture and hold zones A, B and C"
+				return tr("Capturing zone %s…") % z.zone_id
+			return tr("Holding zone %s") % z.zone_id
+	return tr("Capture and hold zones A, B and C")
 
 
 func hud_items() -> Array:
@@ -168,6 +187,6 @@ func hud_items() -> Array:
 	for z in zones:
 		var c := Color(0.85, 0.87, 0.9)
 		if z.owner_team >= 0:
-			c = Game.TEAM_COLORS[z.owner_team]
+			c = Game.team_color(z.owner_team)
 		out.append({"text": z.zone_id, "color": c, "progress": absf(z.capture), "fill": z.team_color(), "contested": z.contested})
 	return out

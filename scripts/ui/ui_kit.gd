@@ -116,6 +116,11 @@ static func theme() -> Theme:
 	# Progress bars
 	t.set_stylebox("background", "ProgressBar", box(Color(0.1, 0.12, 0.16, 0.85), 5, 0, Color.TRANSPARENT, 0))
 	t.set_stylebox("fill", "ProgressBar", box(ACCENT, 5, 0, Color.TRANSPARENT, 0))
+	t.set_stylebox("normal", "LineEdit", box(Color(0.08, 0.1, 0.14, 0.95), 8, 1, Color(1, 1, 1, 0.12), 14))
+	t.set_stylebox("focus", "LineEdit", box(Color(0.1, 0.13, 0.18, 0.98), 8, 2, ACCENT, 14))
+	t.set_color("font_color", "LineEdit", TEXT)
+	t.set_color("font_placeholder_color", "LineEdit", MUTED)
+	t.set_font_size("font_size", "LineEdit", 20)
 	t.set_constant("separation", "VBoxContainer", 10)
 	t.set_constant("separation", "HBoxContainer", 10)
 	# Scrollbars
@@ -156,7 +161,7 @@ static func button(text: String, callback: Callable = Callable(), min_size := Ve
 	var b := Button.new()
 	b.text = text
 	b.custom_minimum_size = min_size
-	b.focus_mode = Control.FOCUS_NONE
+	b.focus_mode = Control.FOCUS_ALL
 	if callback.is_valid():
 		b.pressed.connect(callback)
 	fx(b)

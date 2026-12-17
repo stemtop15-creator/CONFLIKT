@@ -54,6 +54,8 @@ const MAPS := [
 const TEAM_NAMES := ["AZURE VANGUARD", "CRIMSON PULSE"]
 const TEAM_SHORT := ["BLUE", "RED"]
 const TEAM_COLORS := [Color(0.18, 0.48, 1.0), Color(1.0, 0.24, 0.2)]
+## Colour-blind friendly palette (blue / orange).
+const TEAM_COLORS_CB := [Color(0.15, 0.55, 1.0), Color(1.0, 0.62, 0.1)]
 const TEAM_DESC := [
 	"Calm, precise and coordinated. Blue armour plates with cyan light strips.",
 	"Fast, bold and relentless. Red armour plates with amber light strips.",
@@ -94,6 +96,8 @@ var trim := 0
 var training := false
 ## Set by the results screen ("CHANGE MAP") so the menu opens a given panel.
 var menu_open_panel := ""
+## One-off message shown in the menu (e.g. "The host closed the game.").
+var menu_notice := ""
 ## Automated tests: overrides the match duration (seconds). -1 = normal.
 var duration_override := -1.0
 var test_autoplay := false
@@ -120,6 +124,61 @@ func save_selection() -> void:
 	Settings.data.gameplay.team_size = team_size
 	Settings.data.gameplay.difficulty = difficulty
 	Settings.save_settings()
+
+
+const ACHIEVEMENTS := [
+	{"id": "first_tag", "name": "FIRST TAG", "desc": "Tag out your first opponent."},
+	{"id": "streak5", "name": "ON FIRE", "desc": "5 tag-outs in a row without being tagged."},
+	{"id": "sharpshooter", "name": "SHARPSHOOTER", "desc": "Tag out with the Rail Lance from 40+ m."},
+	{"id": "flawless", "name": "FLAWLESS", "desc": "Win a match without being tagged (3+ tags)."},
+	{"id": "win_hard", "name": "HARD CORE", "desc": "Win a match against HARD bots."},
+	{"id": "all_modes", "name": "ALL-ROUNDER", "desc": "Win in all four game modes."},
+	{"id": "all_maps", "name": "TOURIST", "desc": "Play a match on every map."},
+	{"id": "trainee", "name": "GRADUATE", "desc": "Complete the training."},
+	{"id": "capturer", "name": "ZONE MASTER", "desc": "Capture 10 zones or objectives in total."},
+	{"id": "collector", "name": "COLLECTOR", "desc": "Pick up 25 bonuses in total."},
+	{"id": "storm", "name": "STORM CHASER", "desc": "Win a match in the rain."},
+	{"id": "marathon", "name": "MARATHON", "desc": "Play 10 matches."},
+	{"id": "level5", "name": "RISING STAR", "desc": "Reach level 5."},
+	{"id": "level10", "name": "ELITE", "desc": "Reach level 10."},
+]
+
+
+func achievement_name(id: String) -> String:
+	for a in ACHIEVEMENTS:
+		if a.id == id:
+			return a.name
+	return id
+
+
+## Custom match rules (stored in Settings.data.rules).
+const RULE_TIME := [0, 3, 5, 8, 12]                       # minutes, 0 = mode default
+const RULE_TIME_NAMES := ["MODE DEFAULT", "3 MIN", "5 MIN", "8 MIN", "12 MIN"]
+const RULE_TARGET := [1.0, 0.5, 1.5, 2.0]
+const RULE_TARGET_NAMES := ["DEFAULT", "SHORT (x0.5)", "LONG (x1.5)", "MARATHON (x2)"]
+const RULE_WEAPON_NAMES := ["ALL WEAPONS", "PULSE BLASTER ONLY", "SCATTER ONLY", "RAIL LANCE ONLY"]
+const RULE_RESPAWN := [1.0, 3.0, 6.0]
+const RULE_RESPAWN_NAMES := ["FAST (1 s)", "NORMAL (3 s)", "SLOW (6 s)"]
+const TIME_OF_DAY_NAMES := ["MAP DEFAULT", "DAY", "SUNSET", "NIGHT"]
+const WEATHER_NAMES := ["CLEAR", "RAIN", "FOG", "RANDOM"]
+
+
+func rule(key: String) -> Variant:
+	# In an online match everybody uses the host's rules.
+	if Net.is_online and Net.match_config.has("rules_resolved"):
+		return Net.match_config.rules_resolved.get(key, Settings._defaults().rules[key])
+	return Settings.data.rules.get(key, Settings._defaults().rules[key])
+
+
+func set_rule(key: String, value: Variant) -> void:
+	Settings.data.rules[key] = value
+	Settings.save_settings()
+
+
+## Team colour, respecting the colour-blind setting.
+func team_color(t: int) -> Color:
+	var cb: bool = Settings.data.gameplay.get("colorblind", false)
+	return (TEAM_COLORS_CB if cb else TEAM_COLORS)[clampi(t, 0, 1)]
 
 
 func get_mode() -> Dictionary:

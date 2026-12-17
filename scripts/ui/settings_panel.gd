@@ -127,6 +127,10 @@ func _controls_tab() -> Control:
 	sens_box.add_child(_sens_label)
 	_row(v, "Mouse sensitivity", sens_box)
 	_row(v, "Invert mouse Y", _check(c.invert_y, func(on: bool) -> void: Settings.set_v("controls", "invert_y", on, false)))
+	var gp: Dictionary = Settings.data.gameplay
+	_row(v, "Gamepad look sensitivity", _slider(gp.pad_sensitivity, 0.3, 2.5, 0.05, func(x: float) -> void: Settings.set_v("gameplay", "pad_sensitivity", x, false)))
+	_row(v, "Gamepad vibration", _check(gp.vibration, func(on: bool) -> void: Settings.set_v("gameplay", "vibration", on, false)))
+	v.add_child(UIKit.label("GAMEPAD: left stick move • right stick look • RT fire • A jump • B crouch • X reload • Y camera • LB/RB weapon • L3 sprint • D-pad orders • Back scoreboard • Start pause", 14, UIKit.MUTED))
 	v.add_child(UIKit.label("KEY BINDINGS — click a key, then press the new key or mouse button (Esc cancels).", 15, UIKit.MUTED))
 	for action in Settings.ACTION_ORDER:
 		var b := Button.new()
@@ -157,6 +161,21 @@ func _gameplay_tab() -> Control:
 		Game.team_size = i + 2
 		Settings.set_v("gameplay", "team_size", i + 2, false)))
 	_row(v, "Show bot names", _check(gp.show_names, func(on: bool) -> void: Settings.set_v("gameplay", "show_names", on, false)))
+	v.add_child(UIKit.label("ACCESSIBILITY", 17, UIKit.ACCENT, true))
+	_row(v, "Language", _option(["English", "Русский"], 1 if gp.language == "ru" else 0, func(i: int) -> void:
+		Settings.set_v("gameplay", "language", "ru" if i == 1 else "en")))
+	_row(v, "Colour-blind mode (blue / orange teams)", _check(gp.colorblind, func(on: bool) -> void: Settings.set_v("gameplay", "colorblind", on, false)))
+	_row(v, "Show FPS counter", _check(gp.show_fps, func(on: bool) -> void: Settings.set_v("gameplay", "show_fps", on, false)))
+	var ui_box := HBoxContainer.new()
+	var ui_val := UIKit.label("%d%%" % int(gp.ui_scale * 100.0), 18, UIKit.ACCENT, true)
+	var ui_s := _slider(gp.ui_scale, 0.8, 1.3, 0.05, func(x: float) -> void:
+		ui_val.text = "%d%%" % int(round(x * 100.0)))
+	ui_s.drag_ended.connect(func(_c: bool) -> void: Settings.set_v("gameplay", "ui_scale", ui_s.value))
+	ui_s.custom_minimum_size = Vector2(250, 28)
+	ui_box.add_child(ui_s)
+	ui_val.custom_minimum_size = Vector2(60, 0)
+	ui_box.add_child(ui_val)
+	_row(v, "Interface scale", ui_box)
 	v.add_child(UIKit.label("Difficulty changes bot reaction time, vision, accuracy, teamwork and speed.", 15, UIKit.MUTED))
 	return v.get_parent()
 

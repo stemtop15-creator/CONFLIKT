@@ -42,6 +42,7 @@ var minimap: Minimap
 var scoreboard: PanelContainer
 var _sb_grid: GridContainer
 var _sb_timer := 0.0
+var _fps: Label
 var _vignette_tween: Tween
 
 
@@ -83,6 +84,12 @@ func setup(p_match: Node) -> void:
 	_build_bottom()
 	_build_combat()
 	_build_minimap_and_scoreboard()
+	_fps = UIKit.label("", 14, Color(0.7, 1.0, 0.7), true)
+	_fps.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	_fps.position = Vector2(-110, 4)
+	_fps.size = Vector2(100, 20)
+	_fps.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	root.add_child(_fps)
 	m.player.camera_mode_changed.connect(_on_cam_mode)
 	_on_cam_mode(m.player.cam_mode)
 
@@ -102,8 +109,8 @@ func _build_scoreboard() -> void:
 	row.add_theme_constant_override("separation", 0)
 	top.add_child(row)
 	var ffa: bool = m.is_ffa()
-	var left_color: Color = Game.FFA_COLORS[0] if ffa else Game.TEAM_COLORS[0]
-	var right_color: Color = Color(1.0, 0.82, 0.3) if ffa else Game.TEAM_COLORS[1]
+	var left_color: Color = Game.FFA_COLORS[0] if ffa else Game.team_color(0)
+	var right_color: Color = Color(1.0, 0.82, 0.3) if ffa else Game.team_color(1)
 	var lp := _score_box(left_color, true)
 	_blue_name = lp[0]
 	_blue_score = lp[1]
@@ -123,8 +130,8 @@ func _build_scoreboard() -> void:
 		_blue_name.text = "YOU"
 		_red_name.text = "LEADER"
 	else:
-		_blue_name.text = Game.TEAM_NAMES[0] + ("\nYOUR TEAM" if m.player.team == 0 else "")
-		_red_name.text = Game.TEAM_NAMES[1] + ("\nYOUR TEAM" if m.player.team == 1 else "")
+		_blue_name.text = Game.TEAM_NAMES[0] + ("\n" + tr("YOUR TEAM") if m.player.team == 0 else "")
+		_red_name.text = Game.TEAM_NAMES[1] + ("\n" + tr("YOUR TEAM") if m.player.team == 1 else "")
 	_mode_line = UIKit.label("%s  •  %s" % [m.mode.title, m.map_data().name], 16, UIKit.MUTED, true)
 	_mode_line.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	top.add_child(_mode_line)
@@ -314,7 +321,7 @@ func _build_minimap_and_scoreboard() -> void:
 	root.add_child(scoreboard)
 	var v := VBoxContainer.new()
 	scoreboard.add_child(v)
-	var t := UIKit.label("SCOREBOARD  •  %s  •  %s" % [m.mode.title, m.map_data().name], 22, Color.WHITE, true)
+	var t := UIKit.label("%s  •  %s  •  %s" % [tr("SCOREBOARD"), m.mode.title, m.map_data().name], 22, Color.WHITE, true)
 	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(t)
 	_sb_grid = GridContainer.new()
@@ -338,14 +345,14 @@ func _refresh_scoreboard() -> void:
 	for a in list:
 		var me: bool = a == m.player
 		var col: Color = Color.WHITE if me else a.team_color.lightened(0.35)
-		var status := "OUT %.0fs" % a.respawn_left if a.is_out else ("SHIELD" if a.shield_time > 0.0 else "%d%%" % int(a.hp))
+		var status: String = tr("OUT %.0fs") % a.respawn_left if a.is_out else (tr("SHIELD") if a.shield_time > 0.0 else "%d%%" % int(a.hp))
 		for cell in [a.display_name, "SOLO" if m.is_ffa() else Game.TEAM_SHORT[a.team], str(a.score), str(a.tags), str(a.times_tagged), status]:
 			_sb_grid.add_child(UIKit.label(cell, 18, col, me))
 
 
 func _controls_text() -> String:
 	var b: Dictionary = Settings.data.controls.bindings
-	return "[%s] Fire   [%s] Reload   [1-3] Weapon   [%s] Crouch   [%s] Sprint   [%s] Jump   [%s] Camera   [%s] Menu" % [
+	return tr("[%s] Fire   [%s] Reload   [1-3] Weapon   [%s] Crouch   [%s] Sprint   [%s] Jump   [%s] Camera   [%s] Menu") % [
 		Settings.binding_text(b.tag), Settings.binding_text(b.reload), Settings.binding_text(b.crouch),
 		Settings.binding_text(b.sprint), Settings.binding_text(b.jump), Settings.binding_text(b.toggle_camera),
 		Settings.binding_text(b.pause)]
@@ -418,7 +425,7 @@ func _build_combat() -> void:
 
 
 func _on_cam_mode(mode: int) -> void:
-	_cam_label.text = "CAMERA: " + Settings.CAMERA_NAMES[mode]
+	_cam_label.text = tr("CAMERA: ") + tr(Settings.CAMERA_NAMES[mode])
 
 
 # ----------------------------------------------------------------- update
@@ -431,9 +438,9 @@ func _process(delta: float) -> void:
 	_timer.add_theme_color_override("font_color", Color(1.0, 0.4, 0.35) if m.time_left < 30.0 and m.state == "playing" else Color.WHITE)
 	_blue_score.text = m.mode.score_text(0)
 	_red_score.text = m.mode.score_text(1)
-	_player_card.text = "POINTS %d" % p.score
-	_player_sub.text = "TAGS %d   •   TAGGED %d" % [p.tags, p.times_tagged]
-	_hint.text = m.mode.player_hint() if m.state == "playing" else ("GET READY" if m.state == "countdown" else "")
+	_player_card.text = "%s %d" % [tr("POINTS"), p.score]
+	_player_sub.text = "%s %d   •   %s %d" % [tr("TAGS"), p.tags, tr("TAGGED"), p.times_tagged]
+	_hint.text = m.mode.player_hint() if m.state == "playing" else (tr("GET READY") if m.state == "countdown" else "")
 	var items: Array = m.mode.hud_items()
 	for i in mini(items.size(), _item_widgets.size()):
 		var w: Dictionary = _item_widgets[i]
@@ -450,11 +457,14 @@ func _process(delta: float) -> void:
 	_crosshair.locked = m.state == "playing" and not p.is_out and p.aimed_enemy() != null
 	# Energy & weapon
 	_hp_bar.value = p.hp
+	_fps.visible = Settings.data.gameplay.show_fps
+	if _fps.visible:
+		_fps.text = "%d FPS" % Engine.get_frames_per_second()
 	var buffs: Array = []
 	if p.speed_boost > 0.0:
-		buffs.append("SPEED %ds" % int(ceil(p.speed_boost)))
+		buffs.append(tr("SPEED %ds") % int(ceil(p.speed_boost)))
 	if p.armor > 0.0:
-		buffs.append("ARMOR %d" % int(ceil(p.armor)))
+		buffs.append(tr("ARMOR %d") % int(ceil(p.armor)))
 	_buffs.text = "   ".join(buffs)
 	# Scoreboard while TAB is held
 	var want_sb: bool = Input.is_action_pressed("scoreboard") and m.state != "ended"
@@ -471,9 +481,9 @@ func _process(delta: float) -> void:
 		_hp_bar.add_theme_stylebox_override("fill", UIKit.box(hp_col, 5, 0, Color.TRANSPARENT, 0))
 	var w: Dictionary = p.weapon()
 	_weapon_name.text = w.name
-	_cam_label.text = "CAMERA: " + Settings.CAMERA_NAMES[p.cam_mode] + ("   •   CROUCHING" if p.crouching else "")
+	_cam_label.text = tr("CAMERA: ") + tr(Settings.CAMERA_NAMES[p.cam_mode]) + ("   •   " + tr("CROUCHING") if p.crouching else "")
 	if p.reload_left > 0.0:
-		_ammo_label.text = "RELOAD"
+		_ammo_label.text = tr("RELOAD")
 		_reload_bar.value = 1.0 - p.reload_left / float(w.reload)
 	else:
 		_ammo_label.text = "%d / %d" % [p.ammo[p.weapon_index], int(w.mag)]
@@ -487,7 +497,9 @@ func _process(delta: float) -> void:
 	_out_overlay.visible = p.is_out and m.state == "playing"
 	if p.is_out:
 		var by: String = p.last_tagged_by.display_name if p.last_tagged_by else "?"
-		_out_label.text = "TAGGED BY %s\nBACK IN %.1f" % [by.to_upper(), maxf(0.0, p.respawn_left)]
+		_out_label.text = tr("TAGGED BY %s") % by.to_upper() + "\n" + tr("BACK IN %.1f") % maxf(0.0, p.respawn_left)
+		if p.spectating:
+			_out_label.text += "\n" + tr("WATCHING %s") % p.spectating.display_name.to_upper()
 	# Feed fade
 	for c in _feed.get_children():
 		var age: float = c.get_meta("born", 0.0)
@@ -506,7 +518,7 @@ func _process(delta: float) -> void:
 func _update_leaderboard() -> void:
 	for c in _leaderboard.get_children():
 		c.queue_free()
-	var title := UIKit.label("LEADERBOARD  (FIRST TO %d)" % m.mode.target_score, 13, UIKit.MUTED, true)
+	var title := UIKit.label(tr("LEADERBOARD  (FIRST TO %d)") % m.mode.target_score, 13, UIKit.MUTED, true)
 	_leaderboard.add_child(title)
 	var list: Array = m.sorted_actors()
 	for i in mini(6, list.size()):
@@ -536,7 +548,7 @@ func add_feed(tagger: Actor, target: Actor) -> void:
 
 func on_player_tagged_someone(target: Actor) -> void:
 	_crosshair.hit_flash = 1.0
-	_show_hit("TAGGED %s  +%s" % [target.display_name.to_upper(), _points_for_tag()], Color(0.55, 1.0, 0.6))
+	_show_hit(tr("TAGGED %s  +%s") % [target.display_name.to_upper(), _points_for_tag()], Color(0.55, 1.0, 0.6))
 
 
 func _points_for_tag() -> String:
@@ -605,10 +617,35 @@ func announce(text: String, c: Color) -> void:
 	_announce_tween.tween_property(_announce, "modulate:a", 0.0, 0.5)
 
 
+## Achievement toast (slides in at the top).
+func achievement(name: String) -> void:
+	var p := UIKit.panel(Color(0.08, 0.07, 0.02, 0.92), 10, 16)
+	p.add_theme_stylebox_override("panel", UIKit.box(Color(0.1, 0.08, 0.02, 0.94), 10, 2, UIKit.GOLD, 16))
+	p.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	p.position = Vector2(-220, 290)
+	p.custom_minimum_size = Vector2(440, 0)
+	var v := VBoxContainer.new()
+	p.add_child(v)
+	var t := UIKit.label("ACHIEVEMENT UNLOCKED", 14, UIKit.GOLD, true)
+	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(t)
+	var n := UIKit.label(name, 26, Color.WHITE, true)
+	n.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(n)
+	root.add_child(p)
+	Audio.play("objective")
+	p.modulate.a = 0.0
+	var tw := create_tween()
+	tw.tween_property(p, "modulate:a", 1.0, 0.25)
+	tw.tween_interval(2.8)
+	tw.tween_property(p, "modulate:a", 0.0, 0.4)
+	tw.tween_callback(p.queue_free)
+
+
 func show_end_banner() -> void:
 	var r: String = m.player_result
 	var txt := "VICTORY" if r == "win" else ("DEFEAT" if r == "loss" else "DRAW")
 	var c := Color(0.5, 1.0, 0.6) if r == "win" else (Color(1.0, 0.4, 0.35) if r == "loss" else Color(1, 0.85, 0.3))
-	big_message(txt, c, 2.0)
+	big_message(tr(txt), c, 2.0)
 	announce(m.winner_text(), Color.WHITE)
 	_out_overlay.visible = false

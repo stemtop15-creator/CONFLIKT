@@ -17,6 +17,11 @@ var nav_region: NavigationRegion3D
 var static_body: StaticBody3D
 var env: Environment
 var sun: DirectionalLight3D
+var sky_mat: ProceduralSkyMaterial
+## Active weather: "clear", "rain", "fog". Set by apply_conditions().
+var weather := "clear"
+var time_of_day := "default"
+var _lightning_timer := 12.0
 
 # Gameplay markers (filled by build()).
 var spawns: Array = [[], []]          # team -> Array[Vector3]
@@ -77,6 +82,7 @@ func setup_environment(o: Dictionary) -> void:
 	env = Environment.new()
 	var sky := Sky.new()
 	var psm := ProceduralSkyMaterial.new()
+	sky_mat = psm
 	psm.sky_top_color = o.get("sky_top", Color(0.25, 0.45, 0.8))
 	psm.sky_horizon_color = o.get("sky_horizon", Color(0.7, 0.8, 0.9))
 	psm.ground_horizon_color = o.get("sky_horizon", Color(0.7, 0.8, 0.9))
@@ -592,7 +598,7 @@ func spawn_area(team: int, centre: Vector3, yaw: float) -> void:
 		for col in 5:
 			var p := centre + right * ((col - 2) * 2.3) - fwd * (row * 2.4)
 			spawns[team].append(p + Vector3(0, 0.15, 0))
-	var c: Color = Game.TEAM_COLORS[team]
+	var c: Color = Game.team_color(team)
 	deco(centre - fwd * 1.2 + Vector3(0, 0.06, 0), Vector3(13.0, 0.1, 6.5), mat(Color(0.12, 0.14, 0.18), 0.6), yaw)
 	var glow := emissive(c, 1.2)
 	deco(centre - fwd * 1.2 + Vector3(0, 0.13, 0) + fwd * 3.0, Vector3(12.0, 0.04, 0.14), glow, yaw)
@@ -772,3 +778,117 @@ func _spawn_props() -> void:
 func get_props() -> Array:
 	var holder := get_node_or_null("Props")
 	return holder.get_children() if holder else []
+
+
+# ================================================================= weather / time of day
+## tod: 0 map default, 1 day, 2 sunset, 3 night.  w: 0 clear, 1 rain, 2 fog, 3 random.
+func apply_conditions(tod: int, w: int) -> void:
+	if w == 3:
+		w = [0, 0, 1, 2][randi() % 4]
+	weather = ["clear", "rain", "fog"][clampi(w, 0, 2)]
+	time_of_day = ["default", "day", "sunset", "night"][clampi(tod, 0, 3)]
+	var yaw := sun.rotation_degrees.y
+	match time_of_day:
+		"day":
+			_set_sky(Color(0.24, 0.48, 0.86), Color(0.75, 0.84, 0.93), Color(0.76, 0.83, 0.9))
+			sun.rotation_degrees = Vector3(-52, yaw, 0)
+			sun.light_color = Color(1.0, 0.96, 0.88)
+			sun.light_energy = 1.3
+			env.ambient_light_energy = 0.85
+		"sunset":
+			_set_sky(Color(0.16, 0.18, 0.4), Color(1.0, 0.55, 0.36), Color(0.78, 0.5, 0.45))
+			sun.rotation_degrees = Vector3(-11, yaw, 0)
+			sun.light_color = Color(1.0, 0.58, 0.36)
+			sun.light_energy = 1.05
+			env.ambient_light_energy = 0.6
+		"night":
+			_set_sky(Color(0.02, 0.03, 0.09), Color(0.08, 0.1, 0.2), Color(0.06, 0.08, 0.14))
+			sun.rotation_degrees = Vector3(-38, yaw + 40.0, 0)
+			sun.light_color = Color(0.55, 0.66, 1.0)
+			sun.light_energy = 0.38
+			env.ambient_light_energy = 0.35
+			env.ambient_light_color = Color(0.45, 0.55, 0.85)
+			env.glow_intensity = 1.1
+			sky_mat.sky_energy_multiplier = 0.5
+			sky_mat.sky_cover_modulate = Color(0.3, 0.33, 0.45, 0.6)
+			_night_lights()
+	match weather:
+		"rain":
+			# Overcast greys; much darker at night so the sky does not glow.
+			var k := 0.22 if time_of_day == "night" else 1.0
+			sky_mat.sky_top_color = sky_mat.sky_top_color.lerp(Color(0.3, 0.32, 0.36) * k, 0.7)
+			sky_mat.sky_horizon_color = sky_mat.sky_horizon_color.lerp(Color(0.45, 0.47, 0.5) * k, 0.7)
+			sky_mat.ground_horizon_color = sky_mat.sky_horizon_color
+			sky_mat.sky_cover_modulate = Color(0.55 * k, 0.57 * k, 0.62 * k, 1.0)
+			sun.light_energy *= 0.55
+			env.fog_density *= 2.2
+			env.fog_sun_scatter = 0.0
+			env.fog_light_color = env.fog_light_color.lerp(Color(0.45, 0.48, 0.52) * k, 0.7)
+			# Wet surfaces: shinier and a little darker
+			for m in _mat_cache.values():
+				m.roughness = minf(m.roughness, 0.35)
+				m.albedo_color = m.albedo_color.darkened(0.12)
+			ambient_kind = "rain"
+		"fog":
+			env.fog_density *= 5.0
+			env.fog_light_color = env.fog_light_color.lerp(Color(0.62, 0.64, 0.67) if time_of_day != "night" else Color(0.1, 0.11, 0.14), 0.75)
+			env.fog_sky_affect = 0.8
+			sun.light_energy *= 0.6
+
+
+func _set_sky(top: Color, horizon: Color, fog: Color) -> void:
+	sky_mat.sky_top_color = top
+	sky_mat.sky_horizon_color = horizon
+	sky_mat.ground_horizon_color = horizon
+	env.fog_light_color = fog
+
+
+## Street lights around zones and patrol points so night maps stay playable.
+func _night_lights() -> void:
+	var spots: Array = []
+	for z in zone_points:
+		spots.append(z.pos + Vector3(4.0, 0, 4.0))
+	for i in mini(8, roam_points.size()):
+		spots.append(roam_points[i])
+	var pole_mesh := CylinderMesh.new()
+	pole_mesh.top_radius = 0.08
+	pole_mesh.bottom_radius = 0.1
+	pole_mesh.height = 6.0
+	pole_mesh.radial_segments = 6
+	var head_mesh := BoxMesh.new()
+	head_mesh.size = Vector3(0.6, 0.15, 0.6)
+	var head_mat := StandardMaterial3D.new()
+	head_mat.emission_enabled = true
+	head_mat.emission = Color(1.0, 0.85, 0.6)
+	head_mat.emission_energy_multiplier = 5.0
+	head_mesh.material = head_mat
+	for p in spots:
+		var pole := MeshInstance3D.new()
+		pole.mesh = pole_mesh
+		pole.position = p + Vector3(0, 3.0, 0)
+		add_child(pole)
+		var head := MeshInstance3D.new()
+		head.mesh = head_mesh
+		head.position = p + Vector3(0, 6.05, 0)
+		add_child(head)
+		var ol := OmniLight3D.new()
+		ol.light_color = Color(1.0, 0.82, 0.6)
+		ol.light_energy = 2.4
+		ol.omni_range = 16.0
+		ol.position = p + Vector3(0, 5.6, 0)
+		add_child(ol)
+
+
+func _process(delta: float) -> void:
+	if weather != "rain" or sun == null:
+		return
+	_lightning_timer -= delta
+	if _lightning_timer <= 0.0:
+		_lightning_timer = randf_range(9.0, 20.0)
+		var base := sun.light_energy
+		var t := create_tween()
+		t.tween_property(sun, "light_energy", base + 3.0, 0.05)
+		t.tween_property(sun, "light_energy", base, 0.12)
+		t.tween_property(sun, "light_energy", base + 2.0, 0.05)
+		t.tween_property(sun, "light_energy", base, 0.3)
+		get_tree().create_timer(randf_range(0.6, 1.8), false).timeout.connect(func() -> void: Audio.play("thunder", -4.0))

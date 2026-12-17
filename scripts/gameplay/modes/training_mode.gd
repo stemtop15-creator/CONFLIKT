@@ -84,7 +84,7 @@ func _enter_step() -> void:
 			bonus = m.add_pickup("speed", Vector3(3, 0, 34))
 		"zone":
 			zone.visible = true
-	m.announce("STEP %d / %d — %s" % [step + 1, STEPS.size(), STEPS[step].title], UIKit.ACCENT)
+	m.announce(tr("STEP %d / %d — %s") % [step + 1, STEPS.size(), tr(STEPS[step].title)], UIKit.ACCENT)
 
 
 func tick(delta: float) -> void:
@@ -145,7 +145,7 @@ func complete_step() -> void:
 		return
 	step_progress = 1.0
 	Audio.play("objective", -2.0)
-	m.announce("DONE: %s" % STEPS[step].title, Color(0.5, 1.0, 0.6))
+	m.announce(tr("DONE: %s") % tr(STEPS[step].title), Color(0.5, 1.0, 0.6))
 	_delay = 0.9
 
 
@@ -172,7 +172,7 @@ func timer_text() -> String:
 
 
 func goal_text() -> String:
-	return "TRAINING"
+	return tr("TRAINING")
 
 
 func score_text(team: int) -> String:
@@ -181,8 +181,8 @@ func score_text(team: int) -> String:
 
 func player_hint() -> String:
 	if step >= STEPS.size():
-		return "Training complete!"
-	var t: String = STEPS[step].hint
+		return tr("Training complete!")
+	var t: String = tr(STEPS[step].hint)
 	for action in Settings.ACTION_ORDER:
 		t = t.replace("[%s]" % action, "[" + Settings.binding_text(Settings.data.controls.bindings[action]) + "]")
 	return t
@@ -190,5 +190,5 @@ func player_hint() -> String:
 
 func hud_items() -> Array:
 	if step >= STEPS.size():
-		return [{"text": "TRAINING COMPLETE", "color": Color(0.5, 1.0, 0.6), "progress": 1.0, "fill": Color(0.5, 1.0, 0.6), "contested": false}]
-	return [{"text": "STEP %d / %d   %s" % [step + 1, STEPS.size(), STEPS[step].title], "color": UIKit.ACCENT, "progress": step_progress, "fill": UIKit.ACCENT, "contested": false}]
+		return [{"text": tr("TRAINING COMPLETE"), "color": Color(0.5, 1.0, 0.6), "progress": 1.0, "fill": Color(0.5, 1.0, 0.6), "contested": false}]
+	return [{"text": tr("STEP %d / %d   %s") % [step + 1, STEPS.size(), tr(STEPS[step].title)], "color": UIKit.ACCENT, "progress": step_progress, "fill": UIKit.ACCENT, "contested": false}]

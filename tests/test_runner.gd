@@ -31,6 +31,7 @@ func _ready() -> void:
 	_test_sounds_and_progression()
 	await _test_bonuses_minimap_scoreboard()
 	await _test_training()
+	await _test_new_features()
 	var combos: Array = []
 	if quick:
 		combos = [[0, 0], [1, 1], [2, 2], [3, 3]]
@@ -168,7 +169,7 @@ func _test_main_menu() -> void:
 	add_child(menu)
 	await frames(10)
 	check("Main menu loads with 3D background", menu.camera != null and menu.hero != null)
-	for s in ["PLAY", "TRAINING", "GAME MODES", "TEAM SELECTION", "CHARACTER", "MAP SELECTION", "SETTINGS", "STATISTICS"]:
+	for s in ["PLAY", "TRAINING", "MULTIPLAYER", "GAME MODES", "TEAM SELECTION", "CHARACTER", "MAP SELECTION", "SETTINGS", "STATISTICS"]:
 		menu.nav_buttons[s].pressed.emit()
 		await frames(3)
 		check("Menu button opens section: " + s, menu.current_section == s and menu.current_panel != null)
@@ -726,6 +727,113 @@ func _test_training() -> void:
 	g.queue_free()
 	await frames(5)
 	Stats.data = saved
+	Stats.save_stats()
+
+
+func _test_new_features() -> void:
+	print("\n# Rules, weather, achievements, orders, spectator, gamepad, accessibility, language, lobby")
+	var rules_backup: Dictionary = Settings.data.rules.duplicate()
+	var stats_backup: Dictionary = Stats.data.duplicate(true)
+	# Custom rules
+	Settings.data.rules = {"time": 1, "target": 1, "weapons": 3, "pickups": false, "respawn": 0, "time_of_day": 3, "weather": 1}
+	Game.duration_override = -1.0
+	var g := _setup_game(2, 0, 3)
+	await frames(3)
+	while g.state == "countdown":
+		await frames(1)
+	check("Rule: match time 3 min", is_equal_approx(g.time_left + g.elapsed, 180.0) or absf(g.mode.duration - 180.0) < 0.1)
+	check("Rule: score target x0.5", g.mode.target_score == maxi(1, int(round(clampi(3 * 6, 15, 50) * 0.5))))
+	check("Rule: Rail Lance only", g.player.weapon_index == 2 and g.allowed_weapons == [2])
+	g.player.select_weapon(0)
+	check("Rule: disallowed weapons cannot be selected", g.player.weapon_index == 2)
+	check("Rule: bonuses off", g.pickups.is_empty())
+	check("Rule: fast respawn (1 s)", is_equal_approx(g.respawn_time, 1.0))
+	check("Weather: rain at night", g.map.weather == "rain" and g.map.time_of_day == "night" and g.map.ambient_kind == "rain")
+	var lights: int = g.map.find_children("*", "OmniLight3D", true, false).size()
+	check("Night adds street lights (%d)" % lights, lights >= 6)
+	g.queue_free()
+	await frames(5)
+	Settings.data.rules = rules_backup
+	# Orders, spectator, achievements
+	g = await _start_game(0, 1, 4, 120.0)
+	var p: PlayerActor = g.player
+	g.give_order("defend")
+	var mate: BotActor = null
+	for a in g.actors:
+		if a is BotActor and a.team == p.team:
+			mate = a
+	check("Order DEFEND reaches teammates", mate != null and not g.order_goal(mate).is_empty())
+	g.give_order("defend")
+	check("Giving the same order again cancels it", g.team_order.is_empty())
+	Stats.data.achievements = {}
+	var enemy: Actor = null
+	for a in g.actors:
+		if a.team != p.team:
+			enemy = a
+			break
+	if enemy.is_out:
+		enemy.respawn()
+	enemy.shield_time = 0.0
+	g.apply_damage(p, enemy, 500.0, enemy.global_position)
+	check("Achievement FIRST TAG unlocks", Stats.has_achievement("first_tag"))
+	p.shield_time = 0.0
+	if p.is_out:
+		await seconds(1.5)
+	p.shield_time = 0.0
+	for a in g.actors:
+		if a.team != p.team and not a.is_out:
+			enemy = a
+	g.apply_damage(enemy, p, 500.0, p.global_position)
+	await frames(5)
+	check("Spectator camera watches the tagger", p.is_out and p.spectating == enemy)
+	await seconds(3.5)
+	check("Camera returns after respawn", not p.is_out and p.spectating == null)
+	# Gamepad
+	var jm := InputEventJoypadMotion.new()
+	jm.axis = JOY_AXIS_LEFT_Y
+	jm.axis_value = -1.0
+	Input.parse_input_event(jm)
+	await frames(2)
+	var iv := Input.get_vector("move_left", "move_right", "move_forward", "move_back")
+	check("Gamepad left stick moves (%.2f)" % iv.y, iv.y < -0.5)
+	jm.axis_value = 0.0
+	Input.parse_input_event(jm)
+	var jb := InputEventJoypadButton.new()
+	jb.button_index = JOY_BUTTON_A
+	check("Gamepad A = jump", InputMap.event_is_action(jb, "jump"))
+	var rt := InputEventJoypadMotion.new()
+	rt.axis = JOY_AXIS_TRIGGER_RIGHT
+	rt.axis_value = 1.0
+	check("Gamepad RT = fire", InputMap.event_is_action(rt, "tag"))
+	g.queue_free()
+	await frames(5)
+	# Accessibility
+	Settings.data.gameplay.colorblind = true
+	check("Colour-blind palette (orange team)", Game.team_color(1).g > 0.5)
+	Settings.data.gameplay.colorblind = false
+	Settings.data.gameplay.ui_scale = 1.2
+	Settings.apply_ui()
+	check("Interface scale applied", is_equal_approx(get_tree().root.content_scale_factor, 1.2))
+	Settings.data.gameplay.ui_scale = 1.0
+	Settings.apply_ui()
+	# Language
+	Settings.data.gameplay.language = "ru"
+	Settings.apply_ui()
+	check("Russian language: menu", TranslationServer.translate("PLAY") == "ИГРАТЬ" and tr("SETTINGS") == "НАСТРОЙКИ")
+	check("Russian language: formatted HUD text", (tr("FIRST TO %d") % 30) == "ДО 30 ОЧКОВ")
+	var untranslated: Array = []
+	for k in ["START MATCH", "VICTORY", "ENERGY", "MATCH RULES", "HOST GAME", "Tag opponents to score for your team"]:
+		if tr(k) == k:
+			untranslated.append(k)
+	check("Russian translations present", untranslated.is_empty(), str(untranslated))
+	Settings.data.gameplay.language = "en"
+	Settings.apply_ui()
+	check("Back to English", tr("PLAY") == "PLAY")
+	# Lobby host / leave
+	check("Can host an online game", Net.host(7790) and Net.is_online and Net.is_host and Net.players.size() == 1)
+	Net.leave()
+	check("Leaving closes the session", not Net.is_online)
+	Stats.data = stats_backup
 	Stats.save_stats()
 
 

@@ -5,7 +5,7 @@ extends Node3D
 ## STATISTICS and EXIT. Every section is functional and has a BACK button.
 
 const BACKDROP := preload("res://scripts/maps/menu_backdrop.gd")
-const SECTIONS := ["PLAY", "TRAINING", "GAME MODES", "TEAM SELECTION", "CHARACTER", "MAP SELECTION", "SETTINGS", "STATISTICS", "EXIT"]
+const SECTIONS := ["PLAY", "TRAINING", "MULTIPLAYER", "GAME MODES", "TEAM SELECTION", "CHARACTER", "MAP SELECTION", "SETTINGS", "STATISTICS", "EXIT"]
 
 var camera: Camera3D
 var hero: CharacterModel
@@ -33,6 +33,7 @@ func _ready() -> void:
 	Game.menu_open_panel = ""
 	match open:
 		"map": show_section("MAP SELECTION")
+		"multiplayer": show_section("MULTIPLAYER")
 		"play": show_section("PLAY")
 
 
@@ -85,10 +86,10 @@ func _build_world() -> void:
 
 func _refresh_characters() -> void:
 	var team: int = Game.player_team
-	hero.build(Game.character, Game.TEAM_COLORS[team])
+	hero.build(Game.character, Game.team_color(team))
 	hero.set_trim(Game.active_trim_id())
-	mate.build((Game.character + 1) % 4, Game.TEAM_COLORS[team])
-	rival.build((Game.character + 2) % 4, Game.TEAM_COLORS[1 - team])
+	mate.build((Game.character + 1) % 4, Game.team_color(team))
+	rival.build((Game.character + 2) % 4, Game.team_color(1 - team))
 	# Relaxed poses in the menu (no weapons pointed at the viewer)
 	for c in [hero, mate, rival]:
 		c.armed = false
@@ -161,7 +162,7 @@ func _build_ui() -> void:
 	tag_row.add_theme_constant_override("separation", 12)
 	logo_box.add_child(tag_row)
 	var bar_l := ColorRect.new()
-	bar_l.color = Game.TEAM_COLORS[0]
+	bar_l.color = Game.team_color(0)
 	bar_l.custom_minimum_size = Vector2(70, 5)
 	bar_l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	tag_row.add_child(bar_l)
@@ -175,7 +176,7 @@ func _build_ui() -> void:
 	tagline.add_theme_color_override("font_color", UIKit.ACCENT)
 	tag_row.add_child(tagline)
 	var bar_r := ColorRect.new()
-	bar_r.color = Game.TEAM_COLORS[1]
+	bar_r.color = Game.team_color(1)
 	bar_r.custom_minimum_size = Vector2(70, 5)
 	bar_r.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	tag_row.add_child(bar_r)
@@ -202,10 +203,10 @@ func _build_ui() -> void:
 	var nav := VBoxContainer.new()
 	nav.position = Vector2(80, 290)
 	nav.custom_minimum_size = Vector2(380, 0)
-	nav.add_theme_constant_override("separation", 10)
+	nav.add_theme_constant_override("separation", 8)
 	ui.add_child(nav)
 	for s in SECTIONS:
-		var b := UIKit.button(s, show_section.bind(s), Vector2(380, 56))
+		var b := UIKit.button(s, show_section.bind(s), Vector2(380, 52))
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		b.add_theme_font_size_override("font_size", 24)
 		if s == "PLAY":
@@ -231,6 +232,12 @@ func _build_ui() -> void:
 	content_holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	ui.add_child(content_holder)
 	_update_summary()
+	# Gamepad: focus the first button so the D-pad / stick can navigate.
+	if not Input.get_connected_joypads().is_empty():
+		nav_buttons["PLAY"].grab_focus.call_deferred()
+	Input.joy_connection_changed.connect(func(_d: int, connected: bool) -> void:
+		if connected and is_inside_tree():
+			nav_buttons["PLAY"].grab_focus())
 	# Intro animation
 	nav.modulate.a = 0.0
 	logo_box.modulate.a = 0.0
@@ -243,8 +250,8 @@ func _build_ui() -> void:
 func _update_summary() -> void:
 	var team_text: String = Game.TEAM_SHORT[Game.player_team] if Game.MODES[Game.mode].id != "free_for_all" else "SOLO"
 	summary_label.text = "%s  •  %s  •  %s  •  %s  •  %d vs %d  •  %s" % [
-		Game.get_mode().name, Game.get_map().name, team_text, CharacterModel.VARIANTS[Game.character].name,
-		Game.team_size, Game.team_size, Game.DIFFICULTIES[Game.difficulty]]
+		Game.get_mode().name, Game.get_map().name, tr(team_text), CharacterModel.VARIANTS[Game.character].name,
+		Game.team_size, Game.team_size, tr(Game.DIFFICULTIES[Game.difficulty])]
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -305,12 +312,23 @@ func show_section(s: String) -> void:
 	match s:
 		"PLAY": _build_play(v)
 		"TRAINING": _build_training(v)
+		"MATCH RULES": _build_rules(v)
+		"MULTIPLAYER": _build_multiplayer(v)
 		"GAME MODES": _build_modes(v)
 		"TEAM SELECTION": _build_teams(v)
 		"CHARACTER": _build_characters(v)
 		"MAP SELECTION": _build_maps(v)
 		"SETTINGS": _build_settings(v)
-		"STATISTICS": _build_stats(v)
+		"STATISTICS":
+			var sc := ScrollContainer.new()
+			sc.custom_minimum_size = Vector2(0, 760)
+			sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+			v.add_child(sc)
+			var inner := VBoxContainer.new()
+			inner.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			inner.add_theme_constant_override("separation", 12)
+			sc.add_child(inner)
+			_build_stats(inner)
 	current_panel = panel
 	panel.modulate.a = 0.0
 	var t2 := create_tween().set_parallel(true)
@@ -331,7 +349,7 @@ func _refresh_section() -> void:
 func _card(title: String, body: String, selected: bool, accent: Color, cb: Callable, min_size := Vector2(420, 150)) -> Button:
 	var b := Button.new()
 	b.custom_minimum_size = min_size
-	b.focus_mode = Control.FOCUS_NONE
+	b.focus_mode = Control.FOCUS_ALL
 	b.toggle_mode = false
 	var normal := UIKit.box(Color(0.08, 0.1, 0.14, 0.95), 12, 3 if selected else 1, accent if selected else Color(1, 1, 1, 0.08), 18)
 	b.add_theme_stylebox_override("normal", normal)
@@ -394,7 +412,7 @@ func _team_size_row(parent: Control) -> void:
 	s.focus_mode = Control.FOCUS_NONE
 	var upd := func(x: float) -> void:
 		Game.team_size = int(x)
-		val.text = "%d vs %d   (%d bots)" % [Game.team_size, Game.team_size, Game.team_size * 2 - 1]
+		val.text = tr("%d vs %d   (%d bots)") % [Game.team_size, Game.team_size, Game.team_size * 2 - 1]
 		Game.save_selection()
 		_update_summary()
 	s.value_changed.connect(upd)
@@ -446,13 +464,185 @@ func _build_play(v: VBoxContainer) -> void:
 	v.add_child(UIKit.spacer(4))
 	_team_size_row(v)
 	_difficulty_row(v)
-	v.add_child(UIKit.spacer(8))
+	var rules_row := HBoxContainer.new()
+	v.add_child(rules_row)
+	var rl := UIKit.label(_rules_summary(), 16, UIKit.MUTED, true)
+	rl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	rules_row.add_child(rl)
+	rules_row.add_child(UIKit.button("MATCH RULES", show_section.bind("MATCH RULES"), Vector2(220, 46)))
+	v.add_child(UIKit.spacer(4))
 	var start := UIKit.button("START MATCH", _start_match, Vector2(0, 76))
 	start.add_theme_font_size_override("font_size", 32)
 	start.add_theme_stylebox_override("normal", UIKit.box(Color(0.05, 0.55, 0.75, 0.98), 10, 2, UIKit.ACCENT, 18))
 	start.add_theme_stylebox_override("hover", UIKit.box(Color(0.1, 0.65, 0.88, 1.0), 10, 3, Color.WHITE, 18))
 	v.add_child(start)
 	v.add_child(UIKit.label("WASD move • Shift sprint • Space jump • C crouch • LMB fire • R reload • 1-3 weapon • V camera • Esc pause", 15, UIKit.MUTED))
+
+
+func _rules_summary() -> String:
+	return "%s  •  %s  •  %s  •  %s  •  %s  •  %s" % [
+		tr(Game.RULE_TIME_NAMES[int(Game.rule("time"))]), tr(Game.RULE_TARGET_NAMES[int(Game.rule("target"))]),
+		tr(Game.RULE_WEAPON_NAMES[int(Game.rule("weapons"))]), tr("BONUSES ON") if Game.rule("pickups") else tr("BONUSES OFF"),
+		tr(Game.TIME_OF_DAY_NAMES[int(Game.rule("time_of_day"))]), tr(Game.WEATHER_NAMES[int(Game.rule("weather"))])]
+
+
+# ---------------------------------------------------------------- MULTIPLAYER
+var _mp_status: Label
+var _mp_list: VBoxContainer
+
+
+func _build_multiplayer(v: VBoxContainer) -> void:
+	if Game.menu_notice != "":
+		v.add_child(UIKit.label(Game.menu_notice, 18, Color(1, 0.6, 0.4), true))
+		Game.menu_notice = ""
+	if not Net.available():
+		v.add_child(UIKit.label("Online play is not available in the browser version.", 18, Color(1, 0.6, 0.4), true))
+		v.add_child(UIKit.label("Download the Windows version to play with friends over LAN or IP.", 16, UIKit.MUTED))
+		return
+	if not Net.is_online:
+		v.add_child(UIKit.label("Play with friends on the same network (LAN) or over the internet by IP.\nThe host's PC runs the match and fills empty slots with bots.", 17, UIKit.MUTED))
+		var nh := HBoxContainer.new()
+		v.add_child(nh)
+		var nl := UIKit.label("YOUR NAME", 18, UIKit.TEXT, true)
+		nl.custom_minimum_size = Vector2(200, 0)
+		nh.add_child(nl)
+		var name_edit := LineEdit.new()
+		name_edit.text = Net.my_name
+		name_edit.max_length = 16
+		name_edit.custom_minimum_size = Vector2(360, 44)
+		name_edit.text_changed.connect(func(t: String) -> void: Net.my_name = t if t.strip_edges() != "" else "Player")
+		nh.add_child(name_edit)
+		var host_btn := UIKit.button("HOST GAME", func() -> void:
+			if Net.host():
+				_refresh_section(), Vector2(0, 60))
+		host_btn.add_theme_stylebox_override("normal", UIKit.box(Color(0.05, 0.55, 0.75, 0.98), 10, 2, UIKit.ACCENT, 18))
+		v.add_child(host_btn)
+		v.add_child(UIKit.label("— or join a friend —", 15, UIKit.MUTED))
+		var jh := HBoxContainer.new()
+		v.add_child(jh)
+		var ip_edit := LineEdit.new()
+		ip_edit.placeholder_text = "Host IP, e.g. 192.168.1.20"
+		ip_edit.text = "127.0.0.1"
+		ip_edit.custom_minimum_size = Vector2(420, 50)
+		ip_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		jh.add_child(ip_edit)
+		jh.add_child(UIKit.button("JOIN", func() -> void:
+			if Net.join(ip_edit.text):
+				_refresh_section(), Vector2(200, 50)))
+		v.add_child(UIKit.label(tr("Port %d (UDP). Over the internet the host must forward this port on the router.") % Net.DEFAULT_PORT, 14, UIKit.MUTED))
+	else:
+		_mp_status = UIKit.label("", 17, UIKit.ACCENT, true)
+		_mp_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		v.add_child(_mp_status)
+		if Net.is_host:
+			_mp_status.text = tr("HOSTING — friends join with IP %s") % Net.local_ip()
+		v.add_child(UIKit.label("PLAYERS IN LOBBY", 18, UIKit.TEXT, true))
+		_mp_list = VBoxContainer.new()
+		v.add_child(_mp_list)
+		_fill_lobby()
+		var bh := HBoxContainer.new()
+		v.add_child(bh)
+		bh.add_child(UIKit.button("SWITCH TEAM", func() -> void: Net.switch_team(), Vector2(220, 52)))
+		bh.add_child(UIKit.button("LEAVE", func() -> void:
+			Net.leave()
+			_refresh_section(), Vector2(160, 52)))
+		if Net.is_host:
+			v.add_child(UIKit.label(tr("Match: %s  •  %s  •  %d vs %d  •  bots %s") % [Game.get_mode().name, Game.get_map().name, Game.team_size, Game.team_size, tr(Game.DIFFICULTIES[Game.difficulty])], 16, UIKit.MUTED, true))
+			var st := UIKit.button("START ONLINE MATCH", func() -> void: Net.start_match(), Vector2(0, 70))
+			st.add_theme_font_size_override("font_size", 28)
+			st.add_theme_stylebox_override("normal", UIKit.box(Color(0.05, 0.55, 0.75, 0.98), 10, 2, UIKit.ACCENT, 18))
+			v.add_child(st)
+			v.add_child(UIKit.label("Change mode, map, team size and rules in PLAY / GAME MODES / MAP SELECTION before starting.", 14, UIKit.MUTED))
+		else:
+			v.add_child(UIKit.label("Waiting for the host to start the match…", 17, UIKit.MUTED, true))
+	if not Net.lobby_changed.is_connected(_on_lobby_changed):
+		Net.lobby_changed.connect(_on_lobby_changed)
+		Net.status_changed.connect(_on_net_status)
+
+
+func _fill_lobby() -> void:
+	if _mp_list == null or not is_instance_valid(_mp_list):
+		return
+	for c in _mp_list.get_children():
+		c.queue_free()
+	for id in Net.players.keys():
+		var p: Dictionary = Net.players[id]
+		var t := clampi(int(p.team), 0, 1)
+		var me: bool = int(id) == Net.my_id()
+		var l := UIKit.label("%s%s   —   %s%s" % [p.name, "  (YOU)" if me else "", Game.TEAM_SHORT[t], "  •  HOST" if int(id) == 1 else ""], 20, Game.team_color(t).lightened(0.3), me)
+		_mp_list.add_child(l)
+
+
+func _on_lobby_changed() -> void:
+	if current_section == "MULTIPLAYER" and is_inside_tree():
+		if Net.is_online and (_mp_list == null or not is_instance_valid(_mp_list)):
+			_refresh_section()
+		elif not Net.is_online and _mp_list != null and is_instance_valid(_mp_list):
+			_refresh_section()
+		else:
+			_fill_lobby()
+
+
+func _on_net_status(text: String) -> void:
+	if _mp_status and is_instance_valid(_mp_status):
+		_mp_status.text = text
+	elif current_section == "MULTIPLAYER" and is_inside_tree():
+		Game.menu_notice = text
+		_refresh_section()
+
+
+# ---------------------------------------------------------------- MATCH RULES
+func _build_rules(v: VBoxContainer) -> void:
+	v.add_child(UIKit.label("Customise the next match. Settings are remembered.", 18, UIKit.MUTED))
+	var rows := [
+		["MATCH TIME", "time", Game.RULE_TIME_NAMES],
+		["SCORE TARGET", "target", Game.RULE_TARGET_NAMES],
+		["WEAPONS", "weapons", Game.RULE_WEAPON_NAMES],
+		["RESPAWN DELAY", "respawn", Game.RULE_RESPAWN_NAMES],
+		["TIME OF DAY", "time_of_day", Game.TIME_OF_DAY_NAMES],
+		["WEATHER", "weather", Game.WEATHER_NAMES],
+	]
+	for r in rows:
+		var h := HBoxContainer.new()
+		h.custom_minimum_size = Vector2(0, 50)
+		v.add_child(h)
+		var l := UIKit.label(r[0], 18, UIKit.TEXT, true)
+		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		h.add_child(l)
+		var o := OptionButton.new()
+		for item in r[2]:
+			o.add_item(item)
+		o.select(int(Game.rule(r[1])))
+		o.custom_minimum_size = Vector2(360, 44)
+		var key: String = r[1]
+		o.item_selected.connect(func(i: int) -> void:
+			Game.set_rule(key, i)
+			_update_summary())
+		h.add_child(o)
+	var hp := HBoxContainer.new()
+	hp.custom_minimum_size = Vector2(0, 50)
+	v.add_child(hp)
+	var pl := UIKit.label("BONUSES ON THE MAP", 18, UIKit.TEXT, true)
+	pl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hp.add_child(pl)
+	var cb := CheckButton.new()
+	cb.button_pressed = bool(Game.rule("pickups"))
+	cb.text = "ON" if cb.button_pressed else "OFF"
+	cb.toggled.connect(func(on: bool) -> void:
+		Game.set_rule("pickups", on)
+		cb.text = "ON" if on else "OFF")
+	hp.add_child(cb)
+	var h2 := HBoxContainer.new()
+	v.add_child(h2)
+	h2.add_child(UIKit.button("RESET RULES", func() -> void:
+		Settings.data.rules = Settings._defaults().rules
+		Settings.save_settings()
+		_refresh_section(), Vector2(220, 50)))
+	var back := UIKit.button("BACK TO PLAY", show_section.bind("PLAY"), Vector2(0, 50))
+	back.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	h2.add_child(back)
 
 
 func _start_match() -> void:
@@ -465,7 +655,7 @@ func _build_training(v: VBoxContainer) -> void:
 	var steps := preload("res://scripts/gameplay/modes/training_mode.gd").STEPS
 	var g := _grid(v, 2)
 	for i in steps.size():
-		var row := UIKit.label("%2d.  %s" % [i + 1, steps[i].title], 19, Color.WHITE, true)
+		var row := UIKit.label("%2d.  %s" % [i + 1, tr(steps[i].title)], 19, Color.WHITE, true)
 		row.custom_minimum_size = Vector2(420, 30)
 		g.add_child(row)
 	var done: bool = Stats.data.training_done
@@ -482,7 +672,7 @@ func _build_modes(v: VBoxContainer) -> void:
 	var g := _grid(v, 2)
 	for i in Game.MODES.size():
 		var md: Dictionary = Game.MODES[i]
-		g.add_child(_card(md.name, md.desc + "\n" + md.rules, i == Game.mode, UIKit.ACCENT, func() -> void:
+		g.add_child(_card(md.name, tr(md.desc) + "\n" + tr(md.rules), i == Game.mode, UIKit.ACCENT, func() -> void:
 			Game.mode = i
 			Game.save_selection()
 			_update_summary()
@@ -495,7 +685,7 @@ func _build_teams(v: VBoxContainer) -> void:
 	v.add_child(UIKit.label("Choose your side. Both factions are fictional sports teams.", 18, UIKit.MUTED))
 	var g := _grid(v, 2)
 	for t in 2:
-		var c: Color = Game.TEAM_COLORS[t]
+		var c: Color = Game.team_color(t)
 		var card := _card(Game.TEAM_SHORT[t] + " TEAM — " + Game.TEAM_NAMES[t], Game.TEAM_DESC[t], t == Game.player_team, c, func() -> void:
 			Game.player_team = t
 			Game.save_selection()
@@ -523,7 +713,7 @@ func _build_characters(v: VBoxContainer) -> void:
 	var g := _grid(v, 2)
 	for i in CharacterModel.VARIANTS.size():
 		var cv: Dictionary = CharacterModel.VARIANTS[i]
-		g.add_child(_card(cv.name, cv.desc, i == Game.character, Game.TEAM_COLORS[Game.player_team], func() -> void:
+		g.add_child(_card(cv.name, cv.desc, i == Game.character, Game.team_color(Game.player_team), func() -> void:
 			Game.character = i
 			Game.save_selection()
 			_refresh_characters()
@@ -531,7 +721,7 @@ func _build_characters(v: VBoxContainer) -> void:
 			_refresh_section(), Vector2(430, 130)))
 	v.add_child(UIKit.label("All characters have identical abilities — the choice is cosmetic.", 15, UIKit.MUTED))
 	# Accent trims unlocked by level
-	v.add_child(UIKit.label("ACCENT TRIM  —  your level: %d" % Stats.level(), 18, UIKit.TEXT, true))
+	v.add_child(UIKit.label(tr("ACCENT TRIM  —  your level: %d") % Stats.level(), 18, UIKit.TEXT, true))
 	var tg := _grid(v, 5)
 	for i in Game.TRIMS.size():
 		var tr: Dictionary = Game.TRIMS[i]
@@ -557,7 +747,7 @@ func _build_maps(v: VBoxContainer) -> void:
 	for i in Game.MAPS.size():
 		var mp: Dictionary = Game.MAPS[i]
 		var best := Stats.map_best(mp.id)
-		var card := _card(mp.name, mp.desc + ("\nBest score: %d" % best if best > 0 else ""), i == Game.map_index, mp.colors[1], func() -> void:
+		var card := _card(mp.name, tr(mp.desc) + ("\n" + tr("Best score: %d") % best if best > 0 else ""), i == Game.map_index, mp.colors[1], func() -> void:
 			Game.map_index = i
 			Game.save_selection()
 			_update_summary()
@@ -628,10 +818,30 @@ func _build_stats(v: VBoxContainer) -> void:
 		vb.add_theme_constant_override("separation", 2)
 		p.add_child(vb)
 		vb.add_child(UIKit.label(mp.name, 13, mp.colors[1], true))
-		vb.add_child(UIKit.label("BEST %d" % Stats.map_best(mp.id), 22, Color.WHITE, true))
-		vb.add_child(UIKit.label("%d played" % played, 13, UIKit.MUTED))
+		vb.add_child(UIKit.label(tr("BEST %d") % Stats.map_best(mp.id), 22, Color.WHITE, true))
+		vb.add_child(UIKit.label(tr("%d played") % played, 13, UIKit.MUTED))
 		mg.add_child(p)
-	v.add_child(UIKit.label("Total play time: %s   •   Saved to %s" % [UIKit.format_time(float(d.play_time)), ProjectSettings.globalize_path(Stats.SAVE_PATH)], 14, UIKit.MUTED))
+	var got := 0
+	for a in Game.ACHIEVEMENTS:
+		if Stats.has_achievement(a.id):
+			got += 1
+	v.add_child(UIKit.label(tr("ACHIEVEMENTS  %d / %d") % [got, Game.ACHIEVEMENTS.size()], 18, UIKit.TEXT, true))
+	var ag := _grid(v, 4)
+	for a in Game.ACHIEVEMENTS:
+		var has := Stats.has_achievement(a.id)
+		var ap := UIKit.panel(Color(0.12, 0.1, 0.03, 0.95) if has else Color(0.07, 0.08, 0.11, 0.9), 8, 10)
+		ap.custom_minimum_size = Vector2(205, 64)
+		ap.tooltip_text = a.desc
+		var av := VBoxContainer.new()
+		av.add_theme_constant_override("separation", 0)
+		ap.add_child(av)
+		av.add_child(UIKit.label(a.name, 14, UIKit.GOLD if has else Color(0.45, 0.48, 0.52), true))
+		var dl := UIKit.label(tr(a.desc), 11, UIKit.MUTED if has else Color(0.38, 0.4, 0.44))
+		dl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		dl.custom_minimum_size = Vector2(185, 0)
+		av.add_child(dl)
+		ag.add_child(ap)
+	v.add_child(UIKit.label(tr("Total play time: %s   •   Saved to %s") % [UIKit.format_time(float(d.play_time)), ProjectSettings.globalize_path(Stats.SAVE_PATH)], 14, UIKit.MUTED))
 	v.add_child(UIKit.button("RESET STATISTICS", func() -> void:
 		_confirm("RESET STATISTICS?", "All matches, wins and best scores will be erased. This cannot be undone.", func() -> void:
 			Stats.reset()

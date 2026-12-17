@@ -28,7 +28,53 @@ func _defaults() -> Dictionary:
 		"maps": {},
 		"xp": 0,
 		"training_done": false,
+		"achievements": {},
+		"total_captures": 0,
+		"total_pickups": 0,
+		"modes_won": {},
 	}
+
+
+## Unlocks an achievement. Returns true only the first time.
+func unlock(id: String) -> bool:
+	if data.achievements.get(id, false):
+		return false
+	data.achievements[id] = true
+	save_stats()
+	stats_changed.emit()
+	return true
+
+
+func has_achievement(id: String) -> bool:
+	return bool(data.achievements.get(id, false))
+
+
+## End-of-match bookkeeping for achievements. Returns newly unlocked ids.
+func evaluate_match(ctx: Dictionary) -> Array:
+	var new: Array = []
+	data.total_captures = int(data.total_captures) + int(ctx.get("captures", 0))
+	data.total_pickups = int(data.total_pickups) + int(ctx.get("pickups", 0))
+	var won: bool = ctx.get("result", "") == "win"
+	if won:
+		data.modes_won[String(ctx.get("mode_id", ""))] = true
+	var checks := {
+		"flawless": won and int(ctx.get("times_tagged", 1)) == 0 and int(ctx.get("tags", 0)) >= 3,
+		"win_hard": won and int(ctx.get("difficulty", 0)) == 2,
+		"all_modes": data.modes_won.size() >= 4,
+		"all_maps": data.maps.size() >= 4,
+		"capturer": int(data.total_captures) >= 10,
+		"collector": int(data.total_pickups) >= 25,
+		"storm": won and ctx.get("weather", "") == "rain",
+		"marathon": int(data.matches) >= 10,
+		"level5": level() >= 5,
+		"level10": level() >= 10,
+		"trainee": bool(data.training_done),
+	}
+	for id in checks.keys():
+		if checks[id] and unlock(id):
+			new.append(id)
+	save_stats()
+	return new
 
 
 # ---------------------------------------------------------------- progression
@@ -71,7 +117,7 @@ func title() -> String:
 	for t in Game.TITLES:
 		if lv >= int(t.level):
 			best = t.name
-	return best
+	return TranslationServer.translate(best)
 
 
 func is_trim_unlocked(i: int) -> bool:

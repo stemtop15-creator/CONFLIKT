@@ -17,6 +17,7 @@ const MODE_SCRIPTS := [
 const HUD_SCRIPT := preload("res://scripts/ui/hud.gd")
 const PAUSE_SCRIPT := preload("res://scripts/ui/pause_menu.gd")
 const RESULTS_SCRIPT := preload("res://scripts/ui/results_screen.gd")
+const NET_SCRIPT := preload("res://scripts/managers/net_match.gd")
 
 var actors: Array = []
 var player: PlayerActor
@@ -37,7 +38,17 @@ var player_result := ""
 var pickups: Array = []
 ## Filled at the end: {gained, old_level, new_level, unlocked, xp_before}
 var xp_result: Dictionary = {}
+var respawn_time := 3.0
+var achievements_new: Array = []
+var _streak := 0
+## Current order for the player's bot teammates: {type, pos, until}
+var team_order: Dictionary = {}
+var _order_marker: Node3D
+var _player_pickups := 0
+var allowed_weapons: Array = [0, 1, 2]
 var _last_beep := 4
+## Network component (only in online matches).
+var net: Node = null
 
 
 func _ready() -> void:
@@ -45,14 +56,43 @@ func _ready() -> void:
 	var packed: PackedScene = load(map_data().scene)
 	map = packed.instantiate()
 	add_child(map)
+	if not Game.training:
+		map.apply_conditions(int(Game.rule("time_of_day")), int(Game.rule("weather")))
+		if map.weather == "rain":
+			Audio.play_ambience("rain")
 	mode = TRAINING_SCRIPT.new() if Game.training else MODE_SCRIPTS[Game.mode].new()
 	mode.name = "Mode"
 	add_child(mode)
 	mode.setup(self)
+	_apply_rules()
 	time_left = Game.duration_override if Game.duration_override > 0.0 else mode.duration
+	if Net.is_online:
+		seed(int(Net.match_config.get("seed", 0)))
+		net = NET_SCRIPT.new()
+		net.name = "NetMatch"
+		add_child(net)
+	if is_client():
+		# Clients wait for the host's participant list (see client_spawn).
+		mode.on_match_start()
+		_spawn_pickups()
+		state = "loading"
+		net.setup(self)
+		return
 	_spawn_actors()
 	mode.on_match_start()
 	_spawn_pickups()
+	if net:
+		net.setup(self)
+		net.register_actors()
+	_finish_setup()
+	state = "waiting" if net else "countdown"
+
+
+func is_client() -> bool:
+	return Net.is_online and not Net.is_host
+
+
+func _finish_setup() -> void:
 	hud = HUD_SCRIPT.new()
 	add_child(hud)
 	hud.setup(self)
@@ -65,12 +105,71 @@ func _ready() -> void:
 		a.set_frozen(true)
 	if not Settings.is_headless():
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	# Ambient particles (dust, sand, leaves, embers, rain) that follow the camera.
+	var amb := Effects.ambient(map.ambient_kind)
+	if int(Settings.data.graphics.quality) == 0:
+		amb.amount = int(amb.amount * 0.4)
+	player.pivot.add_child(amb)
+	amb.emitting = true
+
+
+## CLIENT: build the participants announced by the host.
+func client_spawn(specs: Array, mine: int) -> void:
+	var show_names: bool = Settings.get_v("gameplay", "show_names")
+	for sp in specs:
+		var a: Actor
+		if int(sp.idx) == mine:
+			player = PlayerActor.new()
+			player.name = "Player"
+			player.net_client = true
+			player.setup_player(self, int(sp.team), sp.color, int(sp.variant))
+			player.display_name = "YOU"
+			a = player
+		else:
+			a = Actor.new()
+			a.name = "Net_%d" % int(sp.idx)
+			a.setup_actor(self, int(sp.team), sp.color, int(sp.variant), String(sp.name))
+			if show_names:
+				a.add_name_label()
+		a.model.set_trim(String(sp.get("trim", "standard")))
+		add_child(a)
+		actors.append(a)
+		a.global_position = map.get_spawn_points(clampi(int(sp.team), 0, 1))[0]
+	if player == null:
+		push_error("Net: no local player in the spawn list")
+		return
+	player.set_view_yaw(get_spawn_yaw(player))
+	_finish_setup()
 	state = "countdown"
 
 
 ## Map of this match (TRAINING always uses BASE).
 func map_data() -> Dictionary:
 	return Game.MAPS[TRAINING_MAP] if Game.training else Game.get_map()
+
+
+## Custom rules chosen in the menu (time, score target, weapons, respawn).
+func _apply_rules() -> void:
+	if Game.training:
+		return
+	var minutes: int = Game.RULE_TIME[clampi(int(Game.rule("time")), 0, Game.RULE_TIME.size() - 1)]
+	if minutes > 0:
+		mode.duration = minutes * 60.0
+	var mult: float = Game.RULE_TARGET[clampi(int(Game.rule("target")), 0, Game.RULE_TARGET.size() - 1)]
+	mode.target_score = maxi(1, int(round(mode.target_score * mult)))
+	if mode.has_method("scale_objectives"):
+		mode.scale_objectives(mult)
+	var w := int(Game.rule("weapons"))
+	allowed_weapons = [0, 1, 2] if w <= 0 else [w - 1]
+	respawn_time = Game.RULE_RESPAWN[clampi(int(Game.rule("respawn")), 0, 2)]
+
+
+func weapon_allowed(i: int) -> bool:
+	return i in allowed_weapons
+
+
+func pickups_enabled() -> bool:
+	return mode.uses_pickups() and (Game.training or bool(Game.rule("pickups")))
 
 
 func is_ffa() -> bool:
@@ -89,23 +188,48 @@ func _spawn_actors() -> void:
 	player = PlayerActor.new()
 	player.name = "Player"
 	var pteam := 0 if ffa else Game.player_team
-	var pcolor: Color = Game.FFA_COLORS[0] if ffa else Game.TEAM_COLORS[pteam]
+	var pcolor: Color = Game.FFA_COLORS[0] if ffa else Game.team_color(pteam)
 	player.setup_player(self, pteam, pcolor, Game.character)
 	player.model.set_trim(Game.active_trim_id())
 	add_child(player)
 	actors.append(player)
+	# Online: one RemoteActor per connected client.
+	var humans := [0, 0]
+	humans[clampi(pteam, 0, 1)] += 1
+	var human_count := 1
+	if Net.is_online:
+		var ci := 1
+		for id in Net.players.keys():
+			if int(id) == 1:
+				continue
+			var info: Dictionary = Net.players[id]
+			var t := ci if ffa else clampi(int(info.team), 0, 1)
+			var ra := RemoteActor.new()
+			ra.name = "Remote_%d" % int(id)
+			ra.peer_id = int(id)
+			ra.setup_actor(self, t, Game.FFA_COLORS[ci % Game.FFA_COLORS.size()] if ffa else Game.team_color(t), int(info.get("character", 0)), String(info.name))
+			ra.model.set_trim(Game.TRIMS[clampi(int(info.get("trim", 0)), 0, Game.TRIMS.size() - 1)].id)
+			if show_names:
+				ra.add_name_label()
+			add_child(ra)
+			actors.append(ra)
+			if not ffa:
+				humans[t] += 1
+			human_count += 1
+			ci += 1
 
 	var bot_specs: Array = []
 	if Game.training:
 		pass  # only the player; the training mode adds its targets
 	elif ffa:
-		for i in ts * 2 - 1:
-			bot_specs.append({"team": i + 1, "color": Game.FFA_COLORS[(i + 1) % Game.FFA_COLORS.size()]})
+		for i in maxi(0, ts * 2 - human_count):
+			var fi := i + human_count
+			bot_specs.append({"team": fi, "color": Game.FFA_COLORS[fi % Game.FFA_COLORS.size()]})
 	else:
 		for t in 2:
-			var n := ts - (1 if t == pteam else 0)
+			var n: int = maxi(0, ts - humans[t])
 			for i in n:
-				bot_specs.append({"team": t, "color": Game.TEAM_COLORS[t]})
+				bot_specs.append({"team": t, "color": Game.team_color(t)})
 	var i := 0
 	for spec in bot_specs:
 		var bot := BotActor.new()
@@ -135,12 +259,6 @@ func _spawn_actors() -> void:
 		a.look_yaw = get_spawn_yaw(a)
 		a.model.rotation.y = a.look_yaw
 	player.set_view_yaw(player.look_yaw)
-	# Ambient particles (dust, sand, leaves, embers) that follow the camera.
-	var amb := Effects.ambient(map.ambient_kind)
-	if int(Settings.data.graphics.quality) == 0:
-		amb.amount = int(amb.amount * 0.4)
-	player.pivot.add_child(amb)
-	amb.emitting = true
 
 
 func get_spawn_point(actor: Actor) -> Vector3:
@@ -177,6 +295,8 @@ func get_spawn_yaw(actor: Actor) -> float:
 
 # ================================================================= loop
 func _physics_process(delta: float) -> void:
+	if is_client():
+		return  # clients mirror the host (net_match.gd)
 	match state:
 		"countdown":
 			countdown -= delta
@@ -216,15 +336,9 @@ func register_tag(tagger: Actor, target: Actor) -> void:
 	target.on_tagged(tagger)
 	tagger.tags += 1
 	mode.on_tag(tagger, target)
-	tag_event.emit(tagger, target)
-	hud.add_feed(tagger, target)
-	Audio.play_at("tag", target.get_chest_position(), -2.0)
-	if tagger == player:
-		Audio.play("tag")
-		hud.on_player_tagged_someone(target)
-	if target == player:
-		Audio.play("tagged")
-		hud.on_player_was_tagged(tagger)
+	if net:
+		net.broadcast_tag(tagger, target)
+	tag_effects(tagger, target)
 	# Nearby allies of the victim react to the attacker.
 	if not is_ffa():
 		for a in actors:
@@ -233,6 +347,27 @@ func register_tag(tagger: Actor, target: Actor) -> void:
 					a.alert(tagger)
 	elif target is BotActor:
 		target.alert(tagger)
+
+
+## Feed, sounds, HUD messages and achievements for a tag-out (host and clients).
+func tag_effects(tagger: Actor, target: Actor) -> void:
+	tag_event.emit(tagger, target)
+	hud.add_feed(tagger, target)
+	Audio.play_at("tag", target.get_chest_position(), -2.0)
+	if tagger == player:
+		Audio.play("tag")
+		hud.on_player_tagged_someone(target)
+		_streak += 1
+		if not Game.training:
+			_achieve("first_tag")
+			if _streak >= 5:
+				_achieve("streak5")
+			if player.weapon_index == 2 and player.global_position.distance_to(target.global_position) >= 40.0:
+				_achieve("sharpshooter")
+	if target == player:
+		Audio.play("tagged")
+		hud.on_player_was_tagged(tagger)
+		_streak = 0
 
 
 ## A weapon hit. Drains energy; at zero the target is tagged out.
@@ -258,12 +393,16 @@ func apply_damage(attacker: Actor, target: Actor, amount: float, at: Vector3) ->
 	if push.length() > 0.01:
 		target.velocity += push.normalized() * amount * 0.09 + Vector3(0, amount * 0.02, 0)
 	target.on_damaged(attacker, amount)
+	if net:
+		net.feedback(attacker, "hit")
+		net.feedback(target, "hurt")
 	if attacker == player:
 		Audio.play("hit", -4.0)
 		hud.on_player_hit(target, target.hp <= 0.0)
 	if target == player:
 		Audio.play("hurt", -3.0)
 		player.add_shake(0.12 + amount * 0.004)
+		player.rumble(0.5, 0.7, 0.18)
 		hud.on_player_damaged(attacker)
 	if target.hp <= 0.0:
 		register_tag(attacker, target)
@@ -278,6 +417,8 @@ func on_player_tag_attempt(_hit: bool) -> void:
 func announce(text: String, color := Color.WHITE) -> void:
 	if hud:
 		hud.announce(text, color)
+	if net and Net.is_host:
+		net.broadcast_announce(text, color)
 
 
 # ================================================================= helpers for bots
@@ -312,7 +453,7 @@ func find_hunt_target(bot) -> Actor:
 # ================================================================= bonuses
 ## Places SPEED / ARMOR / ENERGY bonuses on reachable roam points of the map.
 func _spawn_pickups() -> void:
-	if not mode.uses_pickups():
+	if not pickups_enabled():
 		return
 	var pts: Array = map.roam_points.duplicate()
 	var types := ["energy", "speed", "armor"]
@@ -332,9 +473,80 @@ func add_pickup(type: String, p: Vector3) -> Pickup:
 	return pk
 
 
+# ================================================================= team orders
+const ORDER_TIME := 45.0
+
+## Orders for bot teammates. Giving the same order again cancels it.
+func give_order(type: String) -> void:
+	if state != "playing":
+		return
+	if is_ffa():
+		hud.announce(tr("No teammates in Free for All"), Color(1, 0.8, 0.4))
+		return
+	if not team_order.is_empty() and team_order.type == type:
+		team_order = {}
+		_update_order_marker()
+		hud.announce(tr("ORDER CANCELLED — bots act on their own"), Color(0.85, 0.85, 0.9))
+		return
+	var pos := player.global_position
+	if type == "attack":
+		pos = player.aim_point()
+	pos = BotActor.ground_point(get_world_3d().navigation_map, pos)
+	team_order = {"type": type, "pos": pos, "until": elapsed + ORDER_TIME}
+	_update_order_marker()
+	var names := {"attack": "ATTACK THE MARKED POINT", "defend": "DEFEND MY POSITION", "follow": "FOLLOW ME"}
+	hud.announce(tr("ORDER: ") + tr(names[type]), UIKit.ACCENT)
+	Audio.play("beep", -4.0)
+	for a in actors:
+		if a is BotActor and a.team == player.team:
+			a._think_timer = minf(a._think_timer, 0.2)
+
+
+## Goal for a bot that follows the current team order ({} = no order).
+func order_goal(bot) -> Dictionary:
+	if team_order.is_empty() or bot.team != player.team or is_ffa():
+		return {}
+	if elapsed > float(team_order.until):
+		team_order = {}
+		_update_order_marker()
+		return {}
+	match String(team_order.type):
+		"follow":
+			var i := int(bot.get_instance_id() % 6)
+			var off := Vector3(cos(i * 1.05), 0, sin(i * 1.05)) * 2.6
+			return {"pos": player.global_position + off, "radius": 2.0, "hold": true, "key": "order"}
+		"defend":
+			return {"pos": team_order.pos, "radius": 5.0, "hold": true, "key": "order"}
+	return {"pos": team_order.pos, "radius": 6.0, "hold": true, "key": "order"}
+
+
+func _update_order_marker() -> void:
+	if _order_marker:
+		_order_marker.queue_free()
+		_order_marker = null
+	if team_order.is_empty() or team_order.type == "follow":
+		return
+	_order_marker = CaptureZone.new()
+	add_child(_order_marker)
+	_order_marker.global_position = team_order.pos
+	_order_marker.setup("!", 2.0, "ATTACK" if team_order.type == "attack" else "DEFEND")
+	_order_marker.set_color(UIKit.ACCENT)
+
+
+func _achieve(id: String) -> void:
+	if Stats.unlock(id):
+		achievements_new.append(id)
+		if hud:
+			hud.achievement(Game.achievement_name(id))
+
+
 func _on_pickup(who: Actor, pk: Pickup) -> void:
 	if who == player:
-		hud.announce("%s!" % Pickup.TYPES[pk.type].name, Pickup.TYPES[pk.type].color)
+		_player_pickups += 1
+	if net:
+		net.feedback(who, "pickup:" + pk.type)
+	if who == player:
+		hud.announce("%s!" % tr(Pickup.TYPES[pk.type].name), Pickup.TYPES[pk.type].color)
 	mode.on_pickup(who, pk)
 
 
@@ -363,6 +575,8 @@ func _end_match() -> void:
 	if state == "ended":
 		return
 	state = "ended"
+	if net and Net.is_host:
+		net.broadcast_end()
 	for a in actors:
 		if a.is_out:
 			a.respawn()
@@ -388,6 +602,11 @@ func _end_match() -> void:
 		})
 		xp_result = Stats.add_xp(match_xp())
 	xp_result["xp_before"] = xp_before
+	for id in Stats.evaluate_match({
+		"result": player_result, "mode_id": mode.mode_id, "times_tagged": player.times_tagged, "tags": player.tags,
+		"difficulty": Game.difficulty, "captures": player.captures if not Game.training else 0,
+		"pickups": _player_pickups, "weather": map.weather}):
+		achievements_new.append(id)
 	hud.show_end_banner()
 	match_ended.emit()
 	# Switch to a third-person view so the player sees their own emote.
@@ -414,14 +633,14 @@ func match_xp() -> int:
 
 func winner_text() -> String:
 	if Game.training:
-		return "TRAINING COMPLETE"
+		return tr("TRAINING COMPLETE")
 	if is_ffa():
 		if winner_actor == null:
-			return "NO WINNER — TOP SCORES ARE TIED"
-		return "YOU WIN!" if winner_actor == player else "%s WINS" % winner_actor.display_name.to_upper()
+			return tr("NO WINNER — TOP SCORES ARE TIED")
+		return tr("YOU WIN!") if winner_actor == player else tr("%s WINS") % winner_actor.display_name.to_upper()
 	if winner_team < 0:
-		return "NO WINNER — SCORES ARE TIED"
-	return "%s WINS" % Game.TEAM_NAMES[winner_team]
+		return tr("NO WINNER — SCORES ARE TIED")
+	return tr("%s WINS") % Game.TEAM_NAMES[winner_team]
 
 
 func sorted_actors() -> Array:
@@ -436,3 +655,4 @@ func restart() -> void:
 
 func _exit_tree() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	Audio.stop_ambience()

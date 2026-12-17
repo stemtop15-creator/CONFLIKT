@@ -13,7 +13,7 @@ const SHADOW_NAMES := ["OFF", "LOW", "MEDIUM", "HIGH"]
 const CAMERA_NAMES := ["FIRST PERSON", "THIRD PERSON"]
 const BASE_SENSITIVITY := 0.0022
 
-const ACTION_ORDER := ["move_forward", "move_back", "move_left", "move_right", "sprint", "jump", "crouch", "tag", "reload", "weapon_1", "weapon_2", "weapon_3", "toggle_camera", "scoreboard", "pause"]
+const ACTION_ORDER := ["move_forward", "move_back", "move_left", "move_right", "sprint", "jump", "crouch", "tag", "reload", "weapon_1", "weapon_2", "weapon_3", "weapon_next", "weapon_prev", "order_attack", "order_defend", "order_follow", "toggle_camera", "scoreboard", "pause"]
 const ACTION_LABELS := {
 	"move_forward": "Move Forward",
 	"move_back": "Move Back",
@@ -29,6 +29,11 @@ const ACTION_LABELS := {
 	"weapon_3": "Weapon 3: Rail Lance",
 	"toggle_camera": "Toggle Camera (FPS/TPS)",
 	"scoreboard": "Scoreboard (hold)",
+	"weapon_next": "Next weapon",
+	"weapon_prev": "Previous weapon",
+	"order_attack": "Order bots: ATTACK aimed point",
+	"order_defend": "Order bots: DEFEND my position",
+	"order_follow": "Order bots: FOLLOW me",
 	"pause": "Pause Menu",
 }
 const DEFAULT_BINDINGS := {
@@ -46,6 +51,11 @@ const DEFAULT_BINDINGS := {
 	"weapon_3": {"type": "key", "code": KEY_3},
 	"toggle_camera": {"type": "key", "code": KEY_V},
 	"scoreboard": {"type": "key", "code": KEY_TAB},
+	"weapon_next": {"type": "mouse", "code": MOUSE_BUTTON_WHEEL_DOWN},
+	"weapon_prev": {"type": "mouse", "code": MOUSE_BUTTON_WHEEL_UP},
+	"order_attack": {"type": "key", "code": KEY_4},
+	"order_defend": {"type": "key", "code": KEY_5},
+	"order_follow": {"type": "key", "code": KEY_6},
 	"pause": {"type": "key", "code": KEY_ESCAPE},
 }
 
@@ -58,6 +68,7 @@ func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	data = _defaults()
 	load_settings()
+	Localization.install()
 	apply_input_map()
 	apply_all.call_deferred()
 
@@ -67,7 +78,9 @@ func _defaults() -> Dictionary:
 		"graphics": {"resolution": 3, "fullscreen": true, "quality": 2, "shadows": 2, "vsync": true},
 		"audio": {"master": 0.8, "music": 0.55, "sfx": 0.8},
 		"controls": {"sensitivity": 1.0, "invert_y": false, "bindings": DEFAULT_BINDINGS.duplicate(true)},
-		"gameplay": {"camera": 1, "difficulty": 1, "team_size": 5, "show_names": true},
+		"gameplay": {"camera": 1, "difficulty": 1, "team_size": 5, "show_names": true, "language": "en",
+			"colorblind": false, "show_fps": false, "ui_scale": 1.0, "pad_sensitivity": 1.0, "vibration": true},
+		"rules": {"time": 0, "target": 0, "weapons": 0, "pickups": true, "respawn": 1, "time_of_day": 0, "weather": 0},
 		"last": {"mode": 0, "map": 0, "team": 0, "character": 0, "trim": 0},
 	}
 
@@ -124,6 +137,9 @@ func load_settings() -> void:
 	data.gameplay.difficulty = clampi(data.gameplay.difficulty, 0, 2)
 	data.gameplay.camera = clampi(data.gameplay.camera, 0, 1)
 	data.controls.sensitivity = clampf(data.controls.sensitivity, 0.1, 3.0)
+	data.gameplay.ui_scale = clampf(data.gameplay.ui_scale, 0.8, 1.3)
+	if not (String(data.gameplay.language) in ["en", "ru"]):
+		data.gameplay.language = "en"
 
 
 func _coerce(default_value: Variant, value: Variant, key: String) -> Variant:
@@ -162,11 +178,36 @@ func apply_input_map() -> void:
 			InputMap.add_action(action, 0.2)
 		InputMap.action_erase_events(action)
 		InputMap.action_add_event(action, make_event(bindings[action]))
+	_add_gamepad_events()
 	# Arrow keys as permanent secondary movement keys (helpful for beginners).
 	InputMap.action_add_event("move_forward", make_event({"type": "key", "code": KEY_UP}))
 	InputMap.action_add_event("move_back", make_event({"type": "key", "code": KEY_DOWN}))
 	InputMap.action_add_event("move_left", make_event({"type": "key", "code": KEY_LEFT}))
 	InputMap.action_add_event("move_right", make_event({"type": "key", "code": KEY_RIGHT}))
+
+
+## Fixed gamepad layout (Xbox naming; works with any SDL-compatible controller).
+func _add_gamepad_events() -> void:
+	var axes := {
+		"move_left": [JOY_AXIS_LEFT_X, -1.0], "move_right": [JOY_AXIS_LEFT_X, 1.0],
+		"move_forward": [JOY_AXIS_LEFT_Y, -1.0], "move_back": [JOY_AXIS_LEFT_Y, 1.0],
+		"tag": [JOY_AXIS_TRIGGER_RIGHT, 1.0],
+	}
+	for action in axes.keys():
+		var e := InputEventJoypadMotion.new()
+		e.axis = axes[action][0]
+		e.axis_value = axes[action][1]
+		InputMap.action_add_event(action, e)
+	var buttons := {
+		"jump": JOY_BUTTON_A, "crouch": JOY_BUTTON_B, "reload": JOY_BUTTON_X, "toggle_camera": JOY_BUTTON_Y,
+		"sprint": JOY_BUTTON_LEFT_STICK, "weapon_next": JOY_BUTTON_RIGHT_SHOULDER, "weapon_prev": JOY_BUTTON_LEFT_SHOULDER,
+		"pause": JOY_BUTTON_START, "scoreboard": JOY_BUTTON_BACK, "order_attack": JOY_BUTTON_DPAD_UP,
+		"order_defend": JOY_BUTTON_DPAD_LEFT, "order_follow": JOY_BUTTON_DPAD_RIGHT,
+	}
+	for action in buttons.keys():
+		var b := InputEventJoypadButton.new()
+		b.button_index = buttons[action]
+		InputMap.action_add_event(action, b)
 
 
 func make_event(b: Dictionary) -> InputEvent:
@@ -198,6 +239,8 @@ func binding_text(b: Dictionary) -> String:
 			MOUSE_BUTTON_MIDDLE: return "Mouse Middle"
 			MOUSE_BUTTON_XBUTTON1: return "Mouse 4"
 			MOUSE_BUTTON_XBUTTON2: return "Mouse 5"
+			MOUSE_BUTTON_WHEEL_UP: return "Wheel Up"
+			MOUSE_BUTTON_WHEEL_DOWN: return "Wheel Down"
 		return "Mouse %d" % int(b.code)
 	var s := OS.get_keycode_string(int(b.code))
 	return s if s != "" else "?"
@@ -228,6 +271,7 @@ func apply_all() -> void:
 	apply_graphics()
 	apply_audio()
 	apply_world()
+	apply_ui()
 	settings_changed.emit()
 
 
@@ -256,6 +300,11 @@ func apply_graphics() -> void:
 		res = Vector2i(mini(res.x, screen.x), mini(res.y, screen.y))
 		DisplayServer.window_set_size(res)
 		DisplayServer.window_set_position(DisplayServer.screen_get_position() + (screen - res) / 2)
+
+
+func apply_ui() -> void:
+	get_tree().root.content_scale_factor = float(data.gameplay.ui_scale)
+	TranslationServer.set_locale(String(data.gameplay.language))
 
 
 func apply_audio() -> void:

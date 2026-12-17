@@ -54,4 +54,4 @@ func score_text(team: int) -> String:
 
 
 func player_hint() -> String:
-	return "Everyone is an opponent — tag anyone!"
+	return tr("Everyone is an opponent — tag anyone!")

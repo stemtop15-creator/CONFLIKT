@@ -8,6 +8,8 @@ var velocity := Vector3.ZERO
 var damage := 10.0
 var life := 1.0
 var color := Color.WHITE
+## Network clients only show shots; the host applies the damage.
+var visual_only := false
 var _exclude: Array[RID] = []
 
 
@@ -50,10 +52,11 @@ func _physics_process(delta: float) -> void:
 		return
 	var parent := get_parent()
 	var col = hit.collider
-	if col is Actor and shooter.match_node:
-		shooter.match_node.apply_damage(shooter, col, damage, hit.position)
+	if col is Actor:
+		if shooter.match_node and not visual_only:
+			shooter.match_node.apply_damage(shooter, col, damage, hit.position)
 	else:
-		if col is PhysicsProp:
+		if col is PhysicsProp and not visual_only:
 			col.hit(hit.position, velocity, damage * 0.35)
 		Effects.impact_mark(parent, hit.position, hit.normal, color)
 	Effects.burst(parent, hit.position, color.lightened(0.3), 8, 2.5)

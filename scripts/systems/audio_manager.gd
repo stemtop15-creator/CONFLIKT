@@ -11,6 +11,7 @@ var _cache: Dictionary = {}
 var _players: Array[AudioStreamPlayer] = []
 var _next := 0
 var _music: AudioStreamPlayer
+var _ambience: AudioStreamPlayer
 var _music_id := ""
 var _pending_music: Dictionary = {}
 var _mutex := Mutex.new()
@@ -28,6 +29,9 @@ func _ready() -> void:
 	_music = AudioStreamPlayer.new()
 	_music.bus = "Music"
 	add_child(_music)
+	_ambience = AudioStreamPlayer.new()
+	_ambience.bus = "SFX"
+	add_child(_ambience)
 
 
 func _ensure_bus(bus_name: String) -> void:
@@ -96,6 +100,20 @@ func play_music(id: String) -> void:
 	WorkerThreadPool.add_task(_music_worker.bind(key, id))
 
 
+## Looping background ambience (e.g. rain).
+func play_ambience(id: String) -> void:
+	var s := get_stream(id)
+	if s == null:
+		return
+	_ambience.stream = s
+	_ambience.volume_db = -10.0
+	_ambience.play()
+
+
+func stop_ambience() -> void:
+	_ambience.stop()
+
+
 func stop_music() -> void:
 	_music_id = ""
 	_music.stop()
@@ -155,6 +173,8 @@ func _synth(id: String) -> AudioStream:
 		"capture": return _wav(_echo(_chime([523.25, 659.25, 783.99, 1046.5], 0.09, 0.32), 0.12, 0.32, 3))
 		"zone_lost": return _wav(_echo(_chime([659.25, 523.25, 392.0], 0.1, 0.28), 0.12, 0.25, 2))
 		"objective": return _wav(_echo(_chime([587.33, 880.0, 1174.66], 0.08, 0.32), 0.1, 0.3, 2))
+		"rain": return _wav(_lowpass(_noise_loop(4.0, 0.22), 0.35), true)
+		"thunder": return _wav(_lowpass(_mix(_noise_burst(1.8, 0.9, 0.03), _blip(60.0, 30.0, 1.5, 0.5, "sine"), 0.0), 0.12))
 		"beep": return _wav(_lowpass(_blip(880.0, 880.0, 0.14, 0.3, "square"), 0.4))
 		"go": return _wav(_echo(_lowpass(_blip(1320.0, 1320.0, 0.36, 0.32, "square"), 0.4), 0.12, 0.3, 2))
 		"win": return _wav(_echo(_chime([523.25, 659.25, 783.99, 1046.5, 1318.5], 0.13, 0.34), 0.15, 0.35, 3))
@@ -162,6 +182,21 @@ func _synth(id: String) -> AudioStream:
 		"music_menu": return _music_track(96.0, [[57, 60, 64], [53, 57, 60], [48, 52, 55], [55, 59, 62]], false)
 		"music_game": return _music_track(124.0, [[50, 53, 57], [46, 50, 53], [53, 57, 60], [48, 52, 55]], true)
 	return null
+
+
+## Seamless noise loop (rain hiss with random drops).
+func _noise_loop(dur: float, vol: float) -> PackedFloat32Array:
+	var n := int(dur * RATE)
+	var out := PackedFloat32Array()
+	out.resize(n)
+	for i in n:
+		out[i] = randf_range(-1.0, 1.0) * vol
+	for k in int(dur * 40.0):
+		var start := randi() % n
+		var f := randf_range(1500.0, 3500.0)
+		for j in int(0.01 * RATE):
+			out[(start + j) % n] += sin(TAU * f * j / RATE) * exp(-j / (0.002 * RATE)) * 0.25
+	return out
 
 
 # ---- richer building blocks

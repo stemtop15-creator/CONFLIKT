@@ -27,6 +27,15 @@ func on_pickup(_who: Actor, _pk: Pickup) -> void:
 	pass
 
 
+## Network: mode state sent from the host to clients (zones, objectives…).
+func net_state() -> Dictionary:
+	return {}
+
+
+func apply_net_state(_d: Dictionary) -> void:
+	pass
+
+
 ## Optional replacement for the timer text (training shows its step).
 func timer_text() -> String:
 	return ""
@@ -71,7 +80,7 @@ func score_text(team: int) -> String:
 
 ## Short line under the scoreboard (goal of the mode).
 func goal_text() -> String:
-	return "FIRST TO %d" % target_score
+	return tr("FIRST TO %d") % target_score
 
 
 ## Hint for the human player at the bottom of the screen.

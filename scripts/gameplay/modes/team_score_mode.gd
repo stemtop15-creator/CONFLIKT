@@ -26,4 +26,4 @@ func check_end() -> bool:
 
 
 func player_hint() -> String:
-	return "Tag opponents to score for your team"
+	return tr("Tag opponents to score for your team")

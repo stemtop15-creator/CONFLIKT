@@ -37,8 +37,13 @@ func setup(p_match: Node) -> void:
 	_main.add_child(UIKit.spacer(8))
 	_main.add_child(UIKit.button("RESUME", close))
 	_main.add_child(UIKit.button("SETTINGS", _show_settings))
-	_main.add_child(UIKit.button("RESTART MATCH", func() -> void: m.restart()))
-	_main.add_child(UIKit.button("MAIN MENU", func() -> void: Game.go_to_menu()))
+	if not Net.is_online:
+		_main.add_child(UIKit.button("RESTART MATCH", func() -> void: m.restart()))
+		_main.add_child(UIKit.button("MAIN MENU", func() -> void: Game.go_to_menu()))
+	else:
+		_main.add_child(UIKit.button("LEAVE ONLINE GAME", func() -> void:
+			Net.leave()
+			Game.go_to_menu("multiplayer")))
 	# Settings sub-panel
 	_settings_holder = UIKit.panel(UIKit.PANEL, 16, 28)
 	_settings_holder.custom_minimum_size = Vector2(900, 680)
@@ -68,14 +73,21 @@ func open() -> void:
 	_dim.visible = true
 	_main.get_parent().visible = true
 	_settings_holder.visible = false
-	get_tree().paused = true
+	# Online matches keep running (other players are still playing).
+	get_tree().paused = not Net.is_online
+	m.player.input_enabled = false
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	var first := _main.get_child(3)
+	if first is Button and not Input.get_connected_joypads().is_empty():
+		first.grab_focus()
 
 
 func close() -> void:
 	_open = false
 	_dim.visible = false
 	get_tree().paused = false
+	if m.state != "ended":
+		m.player.input_enabled = true
 	if not Settings.is_headless():
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 

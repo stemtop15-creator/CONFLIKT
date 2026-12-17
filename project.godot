@@ -21,6 +21,7 @@ Settings="*res://scripts/systems/settings.gd"
 Stats="*res://scripts/systems/stats.gd"
 Game="*res://scripts/managers/game_state.gd"
 Scenes="*res://scripts/managers/scene_loader.gd"
+Net="*res://scripts/systems/net.gd"
 
 [display]
 

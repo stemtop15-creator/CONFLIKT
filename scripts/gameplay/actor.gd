@@ -26,6 +26,8 @@ const PUSH_FORCE := 0.5        # how hard participants shove physics props
 const ALIVE_MASK := 1 | 2 | 4  # world, actors, props
 
 var match_node: Node = null
+## Index used to identify this participant in network snapshots.
+var net_idx := -1
 var team := 0
 var team_color := Color.WHITE
 var display_name := "Player"
@@ -104,7 +106,11 @@ func setup_actor(p_match: Node, p_team: int, p_color: Color, p_variant: int, p_n
 	ammo.clear()
 	for w in Weapons.DEFS:
 		ammo.append(int(w.mag))
-	select_weapon(0)
+	weapon_index = -1
+	var first := 0
+	if match_node and "allowed_weapons" in match_node and not match_node.allowed_weapons.is_empty():
+		first = int(match_node.allowed_weapons[0])
+	select_weapon(first)
 
 
 func _build_shield() -> void:
@@ -344,6 +350,8 @@ func actor_tick(delta: float) -> void:
 # ---------------------------------------------------------------- weapons
 func select_weapon(i: int) -> void:
 	i = clampi(i, 0, Weapons.DEFS.size() - 1)
+	if match_node and match_node.has_method("weapon_allowed") and not match_node.weapon_allowed(i):
+		return
 	if i == weapon_index and model.weapon_id == i:
 		return
 	weapon_index = i
@@ -385,20 +393,47 @@ func fire_at(aim_point: Vector3, extra_spread := 0.0) -> bool:
 	base_dir = base_dir.normalized()
 	var spread := float(w.spread) + extra_spread + (0.0 if crouching else 0.4)
 	var col := team_color.lightened(0.2)
+	var dirs: Array = []
 	for p in int(w.pellets):
 		var d := Weapons.spread_dir(base_dir, spread)
+		dirs.append(d)
 		if float(w.speed) <= 0.0:
 			_hitscan(muzzle, d, float(w.range), float(w.damage), col)
 		else:
 			var pr := Projectile.new()
 			match_node.add_child(pr)
 			pr.setup(self, muzzle, d, float(w.speed), float(w.range), float(w.damage), col)
+	if match_node.net and match_node.net.is_host():
+		match_node.net.broadcast_shot(self, muzzle, dirs)
 	Effects.flash(match_node, muzzle, col)
 	Audio.play_at(String(w.sound), muzzle, 0.0 if is_player else -8.0, 40.0)
 	model.recoil = 1.0
 	if ammo[weapon_index] <= 0:
 		start_reload()
 	return true
+
+
+## CLIENT: show a shot that happened on the host (no damage is applied here).
+func visual_fire(muzzle: Vector3, dirs: Array, weapon_i: int) -> void:
+	var w := Weapons.def(weapon_i)
+	var col := team_color.lightened(0.2)
+	for d in dirs:
+		if float(w.speed) <= 0.0:
+			var q := PhysicsRayQueryParameters3D.create(muzzle, muzzle + d * float(w.range), 1 | 2 | 4)
+			q.exclude = [get_rid()]
+			var hit := get_world_3d().direct_space_state.intersect_ray(q)
+			var end: Vector3 = muzzle + d * float(w.range) if hit.is_empty() else hit.position
+			Effects.beam(match_node, muzzle, end, col)
+			if not hit.is_empty():
+				Effects.burst(match_node, end, col, 10, 3.0)
+		else:
+			var pr := Projectile.new()
+			pr.visual_only = true
+			match_node.add_child(pr)
+			pr.setup(self, muzzle, d, float(w.speed), float(w.range), 0.0, col)
+	Effects.flash(match_node, muzzle, col)
+	Audio.play_at(String(w.sound), muzzle, 0.0 if is_player else -8.0, 40.0)
+	model.recoil = 1.0
 
 
 func _hitscan(from: Vector3, dir: Vector3, max_range: float, dmg: float, col: Color) -> void:
@@ -425,7 +460,7 @@ func on_tagged(by: Actor) -> void:
 	is_out = true
 	times_tagged += 1
 	last_tagged_by = by
-	respawn_left = RESPAWN_TIME
+	respawn_left = float(match_node.respawn_time) if match_node and "respawn_time" in match_node else RESPAWN_TIME
 	velocity = Vector3.ZERO
 	hp = 0.0
 	Effects.burst(match_node, get_chest_position(), team_color.lightened(0.3), 36, 6.0)

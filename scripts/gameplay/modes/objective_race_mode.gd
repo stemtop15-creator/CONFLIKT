@@ -29,6 +29,16 @@ func setup(p_match: Node) -> void:
 	duration = 420.0
 
 
+var relay_time := RELAY_TIME
+var uplink_time := UPLINK_TIME
+
+
+## Custom rules: SHORT / LONG matches scale the relay and uplink times.
+func scale_objectives(mult: float) -> void:
+	relay_time = RELAY_TIME * mult
+	uplink_time = UPLINK_TIME * mult
+
+
 func on_match_start() -> void:
 	var i := 0
 	for p in m.map.core_points:
@@ -65,17 +75,17 @@ func tick(delta: float) -> void:
 				c.update_visual()
 				cores_count[t] += 1
 				a.score += 5
-				Effects.burst(m, c.global_position + Vector3(0, 1.3, 0), Game.TEAM_COLORS[t], 30, 5.0)
+				Effects.burst(m, c.global_position + Vector3(0, 1.3, 0), Game.team_color(t), 30, 5.0)
 				if t == m.player.team:
 					Audio.play("objective", -2.0)
-				m.announce("%s COLLECTED A DATA CORE (%d/%d)" % [Game.TEAM_SHORT[t], cores_count[t], CORES_NEEDED], Game.TEAM_COLORS[t])
+				m.announce(tr("%s COLLECTED A DATA CORE (%d/%d)") % [Game.TEAM_SHORT[t], cores_count[t], CORES_NEEDED], Game.team_color(t))
 				if cores_count[t] >= CORES_NEEDED:
 					stage[t] = 1
-					m.announce("%s: ACTIVATE THE RELAY!" % Game.TEAM_SHORT[t], Game.TEAM_COLORS[t])
+					m.announce(tr("%s: ACTIVATE THE RELAY!") % Game.TEAM_SHORT[t], Game.team_color(t))
 				break
 	# Stage 2 and 3: relay / uplink
-	_zone_stage(relay, 1, relay_progress, RELAY_TIME, delta)
-	_zone_stage(uplink, 2, uplink_progress, UPLINK_TIME, delta)
+	_zone_stage(relay, 1, relay_progress, relay_time, delta)
+	_zone_stage(uplink, 2, uplink_progress, uplink_time, delta)
 	_refresh()
 
 
@@ -93,26 +103,30 @@ func _zone_stage(z: CaptureZone, needed_stage: int, progress: Array, total: floa
 				if a.team == t and not a.is_out and z.contains(a.global_position):
 					a.score += 10
 					a.captures += 1
-			Effects.ring(m, z.global_position + Vector3(0, 0.2, 0), Game.TEAM_COLORS[t], z.radius * 1.6, 0.8)
+			Effects.ring(m, z.global_position + Vector3(0, 0.2, 0), Game.team_color(t), z.radius * 1.6, 0.8)
 			Audio.play("capture" if t == m.player.team else "zone_lost", -2.0)
 			if needed_stage == 1:
-				m.announce("%s ACTIVATED THE RELAY — HOLD THE UPLINK!" % Game.TEAM_SHORT[t], Game.TEAM_COLORS[t])
+				m.announce(tr("%s ACTIVATED THE RELAY — HOLD THE UPLINK!") % Game.TEAM_SHORT[t], Game.team_color(t))
 			else:
-				m.announce("%s UPLINK COMPLETE!" % Game.TEAM_SHORT[t], Game.TEAM_COLORS[t])
+				m.announce(tr("%s UPLINK COMPLETE!") % Game.TEAM_SHORT[t], Game.team_color(t))
 
 
 func progress_percent(t: int) -> int:
 	var p := 0.3 * float(cores_count[t]) / CORES_NEEDED
-	p += 0.2 * relay_progress[t] / RELAY_TIME
-	p += 0.5 * uplink_progress[t] / UPLINK_TIME
+	p += 0.2 * relay_progress[t] / relay_time
+	p += 0.5 * uplink_progress[t] / uplink_time
 	return int(round(p * 100.0))
 
 
 func _refresh() -> void:
 	for t in 2:
 		m.team_scores[t] = progress_percent(t)
+	_refresh_visuals_only()
+
+
+func _refresh_visuals_only() -> void:
 	# Zone colours show who is working on them
-	for pair in [[relay, 1, relay_progress, RELAY_TIME], [uplink, 2, uplink_progress, UPLINK_TIME]]:
+	for pair in [[relay, 1, relay_progress, relay_time], [uplink, 2, uplink_progress, uplink_time]]:
 		var z: CaptureZone = pair[0]
 		var st: int = pair[1]
 		var prog: Array = pair[2]
@@ -126,7 +140,7 @@ func _refresh() -> void:
 			z.set_sub_text("CONTESTED", Color(1, 0.85, 0.3))
 		elif active.size() == 1:
 			var t: int = active[0]
-			z.set_color(Game.TEAM_COLORS[t])
+			z.set_color(Game.team_color(t))
 			z.set_sub_text("%d%%" % int(prog[t] / total * 100.0) if prog[t] > 0.0 else "", Color.WHITE)
 		elif active.size() == 2:
 			z.set_color(Color(0.85, 0.5, 0.9))
@@ -134,6 +148,31 @@ func _refresh() -> void:
 		else:
 			z.set_color(Color(0.6, 0.62, 0.66), false)
 			z.set_sub_text("LOCKED" if stage[0] < st and stage[1] < st else "DONE", Color(0.7, 0.7, 0.75))
+
+
+func net_state() -> Dictionary:
+	var c := []
+	for core in cores:
+		c.append([core.collected[0], core.collected[1]])
+	return {"st": stage, "cc": cores_count, "rp": relay_progress, "up": uplink_progress, "c": c,
+		"rc": relay.contested, "uc": uplink.contested}
+
+
+func apply_net_state(d: Dictionary) -> void:
+	if d.is_empty():
+		return
+	stage = d.st
+	cores_count = d.cc
+	relay_progress = d.rp
+	uplink_progress = d.up
+	relay.contested = d.rc
+	uplink.contested = d.uc
+	var c: Array = d.c
+	for i in mini(c.size(), cores.size()):
+		if cores[i].collected[0] != c[i][0] or cores[i].collected[1] != c[i][1]:
+			cores[i].collected = [c[i][0], c[i][1]]
+			cores[i].update_visual()
+	_refresh_visuals_only()
 
 
 func on_tag(tagger: Actor, target: Actor) -> void:
@@ -160,7 +199,7 @@ func score_text(team: int) -> String:
 
 
 func goal_text() -> String:
-	return "CORES  >  RELAY  >  UPLINK"
+	return tr("CORES  >  RELAY  >  UPLINK")
 
 
 func get_bot_goal(bot) -> Dictionary:
@@ -198,7 +237,7 @@ func get_bot_goal(bot) -> Dictionary:
 func _assigned_count(key: String, except) -> int:
 	var n := 0
 	for a in m.actors:
-		if a != except and not a.is_player and a.team == except.team and a.assigned_key == key:
+		if a != except and a is BotActor and a.team == except.team and a.assigned_key == key:
 			n += 1
 	return n
 
@@ -206,15 +245,15 @@ func _assigned_count(key: String, except) -> int:
 func player_hint() -> String:
 	var t: int = m.player.team
 	match int(stage[t]):
-		0: return "Collect data cores: %d / %d" % [cores_count[t], CORES_NEEDED]
-		1: return "Stand in the RELAY to activate it (%d%%)" % int(relay_progress[t] / RELAY_TIME * 100.0)
-		2: return "Hold the UPLINK zone (%d%%)" % int(uplink_progress[t] / UPLINK_TIME * 100.0)
-	return "All objectives complete!"
+		0: return tr("Collect data cores: %d / %d") % [cores_count[t], CORES_NEEDED]
+		1: return tr("Stand in the RELAY to activate it (%d%%)") % int(relay_progress[t] / relay_time * 100.0)
+		2: return tr("Hold the UPLINK zone (%d%%)") % int(uplink_progress[t] / uplink_time * 100.0)
+	return tr("All objectives complete!")
 
 
 func hud_items() -> Array:
 	var out: Array = []
 	for t in 2:
 		var names := ["CORES %d/3" % cores_count[t], "RELAY", "UPLINK", "DONE"]
-		out.append({"text": "%s  %s" % [Game.TEAM_SHORT[t], names[mini(stage[t], 3)]], "color": Game.TEAM_COLORS[t], "progress": progress_percent(t) / 100.0, "fill": Game.TEAM_COLORS[t], "contested": false})
+		out.append({"text": "%s  %s" % [Game.TEAM_SHORT[t], names[mini(stage[t], 3)]], "color": Game.team_color(t), "progress": progress_percent(t) / 100.0, "fill": Game.team_color(t), "contested": false})
 	return out

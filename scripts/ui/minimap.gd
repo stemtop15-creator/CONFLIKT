@@ -37,7 +37,7 @@ func _build_texture() -> void:
 	for t in 2:
 		for p in m.map.spawns[t]:
 			var q := _to_map(p)
-			img.fill_rect(Rect2i(int(q.x) - 1, int(q.y) - 1, 3, 3), Color(Game.TEAM_COLORS[t], 0.55))
+			img.fill_rect(Rect2i(int(q.x) - 1, int(q.y) - 1, 3, 3), Color(Game.team_color(t), 0.55))
 	_tex = ImageTexture.create_from_image(img)
 
 
@@ -75,7 +75,7 @@ func _draw() -> void:
 	# Zones and objectives
 	if "zones" in mode:
 		for z in mode.zones:
-			var c: Color = Color(0.85, 0.87, 0.9) if z.owner_team < 0 else Game.TEAM_COLORS[z.owner_team]
+			var c: Color = Color(0.85, 0.87, 0.9) if z.owner_team < 0 else Game.team_color(z.owner_team)
 			var zp := _to_map(z.global_position)
 			var zr: float = z.radius / _bounds.size.x * SIZE
 			draw_circle(zp, zr, Color(c, 0.35))
@@ -91,6 +91,11 @@ func _draw() -> void:
 				var zp2 := _to_map(z.global_position)
 				draw_arc(zp2, z.radius / _bounds.size.x * SIZE, 0, TAU, 16, Color(1, 0.85, 0.4), 1.5)
 				draw_string(font, zp2 + Vector2(-4, 5), "R" if z == mode.relay else "U", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color.WHITE)
+	# Team order marker
+	if not m.team_order.is_empty() and m.team_order.type != "follow":
+		var op := _to_map(m.team_order.pos)
+		draw_arc(op, 7.0, 0, TAU, 16, UIKit.ACCENT, 2.0)
+		draw_string(font, op + Vector2(-3, 5), "!", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, UIKit.ACCENT)
 	# Bonuses
 	for pk in m.pickups:
 		if pk.available:

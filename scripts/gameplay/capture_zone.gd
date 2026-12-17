@@ -114,9 +114,9 @@ func _build() -> void:
 
 func team_color() -> Color:
 	if capture > 0.001:
-		return Game.TEAM_COLORS[0]
+		return Game.team_color(0)
 	if capture < -0.001:
-		return Game.TEAM_COLORS[1]
+		return Game.team_color(1)
 	return Color(0.9, 0.92, 0.95)
 
 
@@ -126,7 +126,7 @@ func update_visual() -> void:
 	var neutral := Color(0.9, 0.92, 0.95)
 	var c := neutral.lerp(team_color(), absf(capture))
 	if owner_team >= 0:
-		c = Game.TEAM_COLORS[owner_team].lerp(neutral, 1.0 - absf(capture))
+		c = Game.team_color(owner_team).lerp(neutral, 1.0 - absf(capture))
 	_disc_mat.albedo_color = Color(c, 0.22)
 	_ring_mat.albedo_color = c
 	_ring_mat.emission = c

@@ -26,6 +26,15 @@ var _view_weapon := -1
 var _bob := 0.0
 ## Tests can force the fire button without real input.
 var force_fire := false
+## Participant being watched while out of the round (null otherwise).
+var spectating: Actor = null
+## Network client mode: the host simulates this player; we only send input.
+var net_client := false
+var net_weapon := -1
+var net_jump_request := false
+var net_reload_request := false
+## Tests can drive the networked player without a keyboard.
+var net_move_override := Vector2.ZERO
 var trauma := 0.0      # camera shake amount 0..1
 var _land_dip := 0.0
 var _shake_t := 0.0
@@ -120,13 +129,46 @@ func _unhandled_input(event: InputEvent) -> void:
 		else:
 			_try_fire()
 	elif event.is_action_pressed("reload"):
-		start_reload()
+		_req_reload()
 	elif event.is_action_pressed("weapon_1"):
-		select_weapon(0)
+		_req_weapon(0)
 	elif event.is_action_pressed("weapon_2"):
-		select_weapon(1)
+		_req_weapon(1)
 	elif event.is_action_pressed("weapon_3"):
-		select_weapon(2)
+		_req_weapon(2)
+	elif event.is_action_pressed("weapon_next"):
+		_cycle_weapon(1)
+	elif event.is_action_pressed("weapon_prev"):
+		_cycle_weapon(-1)
+	elif event.is_action_pressed("order_attack"):
+		match_node.give_order("attack")
+	elif event.is_action_pressed("order_defend"):
+		match_node.give_order("defend")
+	elif event.is_action_pressed("order_follow"):
+		match_node.give_order("follow")
+
+
+func _cycle_weapon(dir: int) -> void:
+	for k in range(1, Weapons.DEFS.size()):
+		var i := posmod(weapon_index + dir * k, Weapons.DEFS.size())
+		if match_node.weapon_allowed(i):
+			_req_weapon(i)
+			return
+
+
+func _req_weapon(i: int) -> void:
+	if net_client:
+		if match_node.weapon_allowed(i):
+			net_weapon = i
+	else:
+		select_weapon(i)
+
+
+func _req_reload() -> void:
+	if net_client:
+		net_reload_request = true
+	else:
+		start_reload()
 
 
 ## The ray through the crosshair (accounts for the over-the-shoulder offset).
@@ -165,6 +207,8 @@ func aimed_enemy() -> Actor:
 
 
 func _try_fire() -> void:
+	if net_client:
+		return  # the host fires for us from the input stream
 	if frozen or is_out or not can_fire():
 		return
 	if cam_mode == 1:
@@ -174,6 +218,27 @@ func _try_fire() -> void:
 	if fire_at(aim_point()):
 		pitch = minf(pitch + 0.004 * (3.0 if weapon_index == 2 else 1.0), 1.4)
 		add_shake([0.07, 0.22, 0.32][weapon_index])
+		rumble(0.15, [0.1, 0.45, 0.6][weapon_index], 0.08)
+
+
+## Right stick look (gamepad).
+func _gamepad_look(delta: float) -> void:
+	if not input_enabled or Input.get_connected_joypads().is_empty():
+		return
+	var v := Vector2(Input.get_joy_axis(0, JOY_AXIS_RIGHT_X), Input.get_joy_axis(0, JOY_AXIS_RIGHT_Y))
+	if v.length() < 0.15:
+		return
+	v = v * (v.length() - 0.15) / (0.85 * v.length())
+	var speed := 2.8 * float(Settings.data.gameplay.pad_sensitivity)
+	yaw = wrapf(yaw - v.x * speed * delta, -PI, PI)
+	var lim := FPS_PITCH if cam_mode == 0 else TPS_PITCH
+	pitch = clampf(pitch - v.y * speed * 0.7 * delta, lim.x, lim.y)
+
+
+## Controller rumble (respects the Vibration setting).
+func rumble(weak: float, strong: float, time: float) -> void:
+	if Settings.data.gameplay.vibration and not Input.get_connected_joypads().is_empty():
+		Input.start_joy_vibration(0, weak, strong, time)
 
 
 ## Camera shake (firing, hits, hard landings).
@@ -183,6 +248,13 @@ func add_shake(amount: float) -> void:
 
 # ---------------------------------------------------------------- physics
 func _physics_process(delta: float) -> void:
+	if net_client:
+		# Position comes from host snapshots; only the view is local.
+		_refresh_viewmodel()
+		if cam_mode == 1 and Vector2(velocity.x, velocity.z).length() > 0.1:
+			look_yaw = yaw
+		model.rotation.y = yaw if not is_out else model.rotation.y
+		return
 	actor_tick(delta)
 	var dir := Vector3.ZERO
 	var jump := false
@@ -220,6 +292,28 @@ func _physics_process(delta: float) -> void:
 func _process(delta: float) -> void:
 	if pivot == null:
 		return
+	_gamepad_look(delta)
+	# Spectator camera: while out of the round, watch whoever tagged you.
+	var spectate: Actor = null
+	if is_out and last_tagged_by and is_instance_valid(last_tagged_by) and not last_tagged_by.is_out and last_tagged_by != self:
+		spectate = last_tagged_by
+	spectating = spectate
+	if spectate:
+		arm.spring_length = lerpf(arm.spring_length, TPS_DISTANCE + 1.0, 1.0 - exp(-4.0 * delta))
+		yaw = lerp_angle(yaw, spectate.look_yaw, 1.0 - exp(-3.0 * delta))
+		pitch = lerpf(pitch, -0.28, 1.0 - exp(-3.0 * delta))
+		pivot.global_position = pivot.global_position.lerp(spectate.global_position + Vector3(0, TPS_HEIGHT, 0), 1.0 - exp(-8.0 * delta))
+		pivot.rotation = Vector3(pitch, yaw, 0.0)
+		camera.h_offset = 0.0
+		camera.v_offset = 0.0
+		viewmodel.visible = false
+		return
+	if is_out:
+		return
+	arm.spring_length = 0.0 if cam_mode == 0 else TPS_DISTANCE
+	camera.h_offset = 0.0 if cam_mode == 0 else 0.55
+	camera.v_offset = 0.0 if cam_mode == 0 else 0.25
+	viewmodel.visible = cam_mode == 0
 	_eye = lerpf(_eye, eye_height(), 1.0 - exp(-14.0 * delta))
 	_land_dip = move_toward(_land_dip, 0.0, delta * 0.9)
 	var hspeed := Vector2(velocity.x, velocity.z).length()

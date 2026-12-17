@@ -78,7 +78,7 @@ func setup(i: int) -> void:
 
 func update_visual() -> void:
 	for t in 2:
-		_ind[t].albedo_color = Game.TEAM_COLORS[t] if collected[t] else Color(0.25, 0.25, 0.28)
+		_ind[t].albedo_color = Game.team_color(t) if collected[t] else Color(0.25, 0.25, 0.28)
 	var both: bool = collected[0] and collected[1]
 	_gem_mat.emission_energy_multiplier = 0.6 if both else 2.5
 
