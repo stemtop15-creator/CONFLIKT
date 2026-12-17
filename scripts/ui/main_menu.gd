@@ -5,6 +5,7 @@ extends Node3D
 ## STATISTICS and EXIT. Every section is functional and has a BACK button.
 
 const BACKDROP := preload("res://scripts/maps/menu_backdrop.gd")
+const MENU_FX := preload("res://scripts/ui/menu_fx.gd")
 const SECTIONS := ["PLAY", "TRAINING", "MULTIPLAYER", "GAME MODES", "TEAM SELECTION", "CHARACTER", "REWARDS", "MAP SELECTION", "SETTINGS", "STATISTICS", "EXIT"]
 
 var camera: Camera3D
@@ -21,6 +22,34 @@ var _time := 0.0
 var _hero_spin := 0.0
 var _confirm_layer: Control = null
 var _settings_panel: SettingsPanel = null
+var _fx: Node3D
+var _cam_pos := Vector3(0.9, 1.45, 5.0)
+var _cam_look := Vector3(0.85, 1.0, -0.6)
+var _logo: Label
+var _logo_shine: ColorRect
+var _glitch: Array = []
+var _ticker_label: Label
+var _ticker_x := 0.0
+var _last_emote := ["", ""]
+## Camera framing per menu section: [position, look-at]. The UI panel covers
+## the right half of the screen, so the subject is kept left of centre.
+const CAM_SHOTS := {
+	"": [Vector3(0.9, 1.45, 5.0), Vector3(0.85, 1.0, -0.6)],
+	"PLAY": [Vector3(2.6, 1.6, 5.4), Vector3(1.9, 1.1, -0.8)],
+	"TRAINING": [Vector3(3.0, 2.4, 6.5), Vector3(2.2, 1.0, -1.0)],
+	"MULTIPLAYER": [Vector3(4.2, 3.2, 7.0), Vector3(2.8, 1.4, -2.0)],
+	"GAME MODES": [Vector3(-1.0, 4.5, 8.5), Vector3(2.8, 1.5, -4.0)],
+	"TEAM SELECTION": [Vector3(2.8, 1.9, 6.3), Vector3(2.0, 1.1, -1.8)],
+	"CHARACTER": [Vector3(0.9, 1.3, 4.3), Vector3(0.95, 1.0, 0.0)],
+	"CUSTOMIZE LOOK": [Vector3(0.6, 1.6, 2.7), Vector3(0.6, 1.4, 0.0)],
+	"REWARDS": [Vector3(0.8, 1.3, 3.5), Vector3(0.78, 1.1, 0.0)],
+	"MAP SELECTION": [Vector3(-3.0, 6.0, 9.0), Vector3(3.5, 3.0, -12.0)],
+	"MATCH RULES": [Vector3(2.6, 1.6, 5.4), Vector3(1.9, 1.1, -0.8)],
+	"SETTINGS": [Vector3(5.0, 2.0, 4.5), Vector3(2.2, 1.6, -3.0)],
+	"STATISTICS": [Vector3(-2.0, 2.2, 5.0), Vector3(1.8, 2.5, -8.0)],
+}
+const NAV_ICONS := {"PLAY": "play", "TRAINING": "target", "MULTIPLAYER": "globe", "GAME MODES": "grid", "TEAM SELECTION": "flag",
+	"CHARACTER": "person", "REWARDS": "star", "MAP SELECTION": "map", "SETTINGS": "gear", "STATISTICS": "chart", "EXIT": "exit"}
 
 
 func _ready() -> void:
@@ -59,6 +88,9 @@ func _build_world() -> void:
 	rival.position = Vector3(1.9, 0.18, -3.4)
 	rival.rotation.y = PI - 0.35
 	_refresh_characters()
+	_fx = MENU_FX.new()
+	add_child(_fx)
+	_fx.build()
 	var dust := CPUParticles3D.new()
 	dust.amount = 80
 	dust.lifetime = 8.0
@@ -106,10 +138,22 @@ func _refresh_characters() -> void:
 
 func _process(delta: float) -> void:
 	_time += delta
-	# Slow cinematic camera drift
+	# Cinematic camera: glides to the framing of the open section, drifts
+	# slowly and leans toward the mouse (parallax).
+	var shot: Array = CAM_SHOTS.get(current_section, CAM_SHOTS[""])
+	var k := 1.0 - exp(-2.2 * delta)
+	_cam_pos = _cam_pos.lerp(shot[0], k)
+	_cam_look = _cam_look.lerp(shot[1], k)
 	var sway := Vector3(sin(_time * 0.12) * 0.5, sin(_time * 0.17) * 0.12, cos(_time * 0.1) * 0.3)
-	camera.position = Vector3(0.9, 1.45, 5.0) + sway * 0.6
-	camera.look_at(Vector3(0.85, 1.0, -0.6) + sway * 0.2, Vector3.UP)
+	var mouse := Vector2.ZERO
+	var vp := get_viewport()
+	if vp and not Settings.is_headless():
+		var sz := vp.get_visible_rect().size
+		mouse = (vp.get_mouse_position() / sz - Vector2(0.5, 0.5)) * 2.0
+		mouse = mouse.clamp(Vector2(-1, -1), Vector2(1, 1))
+	camera.position = _cam_pos + sway * 0.4 + Vector3(mouse.x * 0.2, -mouse.y * 0.1, 0)
+	camera.look_at(_cam_look + sway * 0.15 + Vector3(mouse.x * 0.08, -mouse.y * 0.04, 0), Vector3.UP)
+	_animate_ui(delta)
 	# Character animations
 	if current_section == "CHARACTER" or current_section == "TEAM SELECTION":
 		_hero_spin += delta * 0.6
@@ -118,8 +162,15 @@ func _process(delta: float) -> void:
 	hero.rotation.y = PI + _hero_spin
 	hero.turn_rate = 0.0
 	var cycle := fmod(_time, 12.0)
-	rival.play_emote("victory" if cycle > 8.0 and cycle < 10.5 else "")
-	mate.play_emote("victory" if cycle > 2.0 and cycle < 4.0 else "")
+	var e_rival := "victory" if cycle > 8.0 and cycle < 10.5 else ""
+	var e_mate := "victory" if cycle > 2.0 and cycle < 4.0 else ""
+	if e_mate == "victory" and _last_emote[0] != "victory" and _fx:
+		_fx.burst(0)
+	if e_rival == "victory" and _last_emote[1] != "victory" and _fx:
+		_fx.burst(1)
+	_last_emote = [e_mate, e_rival]
+	rival.play_emote(e_rival)
+	mate.play_emote(e_mate)
 
 
 # ================================================================= UI
@@ -166,7 +217,32 @@ func _build_ui() -> void:
 	logo.add_theme_constant_override("shadow_offset_x", 0)
 	logo.add_theme_constant_override("shadow_offset_y", 0)
 	logo.add_theme_constant_override("shadow_outline_size", 22)
+	# chromatic "glitch" copies (shown for a split second now and then)
+	for gc: Color in [Color(0.1, 0.9, 1.0, 0.7), Color(1.0, 0.2, 0.35, 0.7)]:
+		var gl := Label.new()
+		gl.text = "CONFLICT"
+		gl.add_theme_font_override("font", fv)
+		gl.add_theme_font_size_override("font_size", 104)
+		gl.add_theme_color_override("font_color", gc)
+		gl.visible = false
+		gl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		logo.add_child(gl)
+		_glitch.append(gl)
 	logo_box.add_child(logo)
+	_logo = logo
+	# light sweep across the letters (clipped to the text)
+	logo.clip_children = CanvasItem.CLIP_CHILDREN_AND_DRAW
+	_logo_shine = ColorRect.new()
+	var sh_mat := ShaderMaterial.new()
+	var sh := Shader.new()
+	sh.code = "shader_type canvas_item;\nvoid fragment() { float d = abs(UV.x - 0.5) * 2.0; COLOR = vec4(1.0, 1.0, 1.0, (1.0 - d) * 0.85); }"
+	sh_mat.shader = sh
+	_logo_shine.material = sh_mat
+	_logo_shine.size = Vector2(90, 220)
+	_logo_shine.position = Vector2(-300, -40)
+	_logo_shine.rotation = 0.35
+	_logo_shine.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	logo.add_child(_logo_shine)
 	var tag_row := HBoxContainer.new()
 	tag_row.add_theme_constant_override("separation", 12)
 	logo_box.add_child(tag_row)
@@ -208,29 +284,30 @@ func _build_ui() -> void:
 	xb.value = float(li.into)
 	xb.add_theme_stylebox_override("fill", UIKit.box(UIKit.GOLD, 4, 0, Color.TRANSPARENT, 0))
 	pv.add_child(xb)
-	# Navigation buttons
-	var nav := VBoxContainer.new()
-	nav.position = Vector2(80, 290)
-	nav.custom_minimum_size = Vector2(380, 0)
-	nav.add_theme_constant_override("separation", 8)
+	# Navigation buttons: slanted plates with an index, an icon and a hover slide
+	var nav := Control.new()
+	nav.position = Vector2(80, 286)
+	nav.size = Vector2(420, SECTIONS.size() * 58 + 20)
+	nav.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	ui.add_child(nav)
-	for s in SECTIONS:
-		var b := UIKit.button(s, show_section.bind(s), Vector2(380, 52))
-		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		b.add_theme_font_size_override("font_size", 24)
-		if s == "PLAY":
-			b.add_theme_stylebox_override("normal", UIKit.box(Color(0.06, 0.42, 0.58, 0.95), 8, 2, UIKit.ACCENT, 18))
-		nav_buttons[s] = b
+	var y := 0.0
+	for i in SECTIONS.size():
+		var s: String = SECTIONS[i]
+		var h := 66.0 if s == "PLAY" else 50.0
+		var b := _nav_button(s, i, h)
+		b.position = Vector2(0, y)
 		nav.add_child(b)
+		nav_buttons[s] = b
+		y += h + 7.0
 	# Summary of the current setup (bottom-left)
 	summary_label = UIKit.label("", 17, UIKit.MUTED, true)
 	summary_label.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-	summary_label.position = Vector2(80, -70)
+	summary_label.position = Vector2(80, -100)
 	summary_label.size = Vector2(900, 30)
 	ui.add_child(summary_label)
 	var ver := UIKit.label("v1.0  •  Godot 4  •  Press ESC to go back", 14, Color(0.5, 0.55, 0.62))
 	ver.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-	ver.position = Vector2(80, -40)
+	ver.position = Vector2(80, -70)
 	ver.size = Vector2(700, 24)
 	ui.add_child(ver)
 	# Right content area
@@ -241,6 +318,7 @@ func _build_ui() -> void:
 	content_holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	ui.add_child(content_holder)
 	_build_daily_panel()
+	_build_frame()
 	_update_summary()
 	# Gamepad: focus the first button so the D-pad / stick can navigate.
 	if not Input.get_connected_joypads().is_empty():
@@ -299,6 +377,237 @@ func _build_daily_panel() -> void:
 		bar.value = float(e.progress)
 		bar.add_theme_stylebox_override("fill", UIKit.box(Color(0.4, 1.0, 0.6) if done else UIKit.ACCENT, 3, 0, Color.TRANSPARENT, 0))
 		row.add_child(bar)
+
+
+# ================================================================= menu styling
+func _nav_button(s: String, index: int, h: float) -> Button:
+	var play := s == "PLAY"
+	var b := Button.new()
+	b.text = s
+	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	b.size = Vector2(400 if play else 380, h)
+	b.custom_minimum_size = b.size
+	b.focus_mode = Control.FOCUS_ALL
+	b.add_theme_font_size_override("font_size", 30 if play else 22)
+	var base_c := Color(0.06, 0.45, 0.62, 0.96) if play else Color(0.05, 0.07, 0.1, 0.72)
+	var hover_c := Color(0.1, 0.6, 0.8, 0.98) if play else Color(0.08, 0.2, 0.28, 0.9)
+	for st_name in ["normal", "hover", "pressed", "focus"]:
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = base_c if st_name == "normal" else (hover_c if st_name != "focus" else Color(0, 0, 0, 0))
+		sb.skew = Vector2(0.28, 0)
+		sb.content_margin_left = 96 if not play else 104
+		sb.corner_radius_top_right = 6
+		sb.corner_radius_bottom_left = 6
+		if st_name != "normal":
+			sb.border_width_bottom = 3
+			sb.border_color = UIKit.ACCENT if not play else Color(0.7, 0.95, 1.0)
+		if play:
+			sb.border_width_left = 0
+			sb.shadow_color = Color(0.1, 0.7, 1.0, 0.45)
+			sb.shadow_size = 14
+		if st_name == "focus":
+			sb.border_width_left = 2
+			sb.border_width_right = 2
+			sb.border_width_top = 2
+			sb.border_color = UIKit.ACCENT
+		b.add_theme_stylebox_override(st_name, sb)
+	b.add_theme_color_override("font_color", Color.WHITE if play else Color(0.88, 0.92, 0.98))
+	b.add_theme_color_override("font_hover_color", Color.WHITE)
+	# index number and vector icon
+	var num := UIKit.label("%02d" % (index + 1), 13, Color(1, 1, 1, 0.45) if not play else Color(1, 1, 1, 0.8), true)
+	num.position = Vector2(18, h * 0.5 - 9)
+	num.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	b.add_child(num)
+	var ic := NavIcon.new()
+	ic.kind = NAV_ICONS.get(s, "play")
+	ic.position = Vector2(50, h * 0.5 - 13)
+	ic.size = Vector2(26, 26)
+	ic.color = Color.WHITE if play else UIKit.ACCENT
+	ic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	b.add_child(ic)
+	# selection bar on the left
+	var bar := ColorRect.new()
+	bar.name = "Bar"
+	bar.color = UIKit.ACCENT
+	bar.size = Vector2(5, h - 12)
+	bar.position = Vector2(-14, 6)
+	bar.visible = false
+	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	b.add_child(bar)
+	b.pressed.connect(show_section.bind(s))
+	UIKit.fx(b)
+	b.mouse_entered.connect(func() -> void:
+		var t := b.create_tween().set_parallel(true)
+		t.tween_property(b, "position:x", 16.0, 0.16).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		t.tween_property(ic, "rotation", 0.25, 0.16)
+		ic.pivot_offset = Vector2(13, 13))
+	b.mouse_exited.connect(func() -> void:
+		var t := b.create_tween().set_parallel(true)
+		t.tween_property(b, "position:x", 0.0, 0.22).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		t.tween_property(ic, "rotation", 0.0, 0.22))
+	if play:
+		var glow := ColorRect.new()
+		glow.name = "Glow"
+		glow.color = Color(0.2, 0.8, 1.0, 0.0)
+		glow.size = b.size + Vector2(24, 18)
+		glow.position = Vector2(-12, -9)
+		glow.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		glow.show_behind_parent = true
+		b.add_child(glow)
+	return b
+
+
+## Small vector icons for the menu buttons.
+class NavIcon extends Control:
+	var kind := "play"
+	var color := Color.WHITE
+
+	func _draw() -> void:
+		var c := Vector2(13, 13)
+		var w := 2.2
+		match kind:
+			"play":
+				draw_colored_polygon(PackedVector2Array([Vector2(6, 3), Vector2(22, 13), Vector2(6, 23)]), color)
+			"target":
+				draw_arc(c, 10, 0, TAU, 24, color, w)
+				draw_arc(c, 5, 0, TAU, 16, color, w)
+				draw_circle(c, 1.8, color)
+			"globe":
+				draw_arc(c, 10, 0, TAU, 24, color, w)
+				draw_line(Vector2(3, 13), Vector2(23, 13), color, w)
+				draw_arc(c, 10, -PI * 0.5, PI * 0.5, 12, color, 1.5)
+				draw_line(Vector2(13, 3), Vector2(13, 23), color, 1.5)
+			"grid":
+				for gx in 2:
+					for gy in 2:
+						draw_rect(Rect2(3 + gx * 11, 3 + gy * 11, 9, 9), color, false, w)
+			"flag":
+				draw_line(Vector2(5, 3), Vector2(5, 24), color, w)
+				draw_colored_polygon(PackedVector2Array([Vector2(6, 4), Vector2(22, 8), Vector2(6, 13)]), color)
+			"person":
+				draw_circle(Vector2(13, 8), 4.5, color)
+				draw_arc(Vector2(13, 24), 9, PI, TAU, 16, color, w)
+			"star":
+				var pts := PackedVector2Array()
+				for k in 10:
+					var r := 11.0 if k % 2 == 0 else 4.8
+					var a := -PI * 0.5 + k * PI / 5.0
+					pts.append(c + Vector2(cos(a), sin(a)) * r)
+				draw_colored_polygon(pts, color)
+			"map":
+				draw_polyline(PackedVector2Array([Vector2(3, 6), Vector2(10, 3), Vector2(16, 6), Vector2(23, 3), Vector2(23, 20), Vector2(16, 23), Vector2(10, 20), Vector2(3, 23), Vector2(3, 6)]), color, w)
+				draw_line(Vector2(10, 3), Vector2(10, 20), color, 1.4)
+				draw_line(Vector2(16, 6), Vector2(16, 23), color, 1.4)
+			"gear":
+				draw_arc(c, 6, 0, TAU, 16, color, 3.0)
+				for k in 8:
+					var a := k * TAU / 8.0
+					draw_line(c + Vector2(cos(a), sin(a)) * 7.5, c + Vector2(cos(a), sin(a)) * 11.5, color, 3.0)
+			"chart":
+				draw_rect(Rect2(4, 14, 4, 9), color)
+				draw_rect(Rect2(11, 8, 4, 15), color)
+				draw_rect(Rect2(18, 4, 4, 19), color)
+			"exit":
+				draw_rect(Rect2(3, 3, 12, 20), color, false, w)
+				draw_line(Vector2(10, 13), Vector2(24, 13), color, w)
+				draw_colored_polygon(PackedVector2Array([Vector2(24, 13), Vector2(19, 8), Vector2(19, 18)]), color)
+
+
+## HUD-like frame: corner brackets, faint scan lines and a news ticker.
+func _build_frame() -> void:
+	var col := Color(UIKit.ACCENT.r, UIKit.ACCENT.g, UIKit.ACCENT.b, 0.55)
+	for corner in 4:
+		var x := 22.0 if corner % 2 == 0 else 1920.0 - 22.0
+		var yy := 22.0 if corner < 2 else 1080.0 - 22.0
+		var sx := 1.0 if corner % 2 == 0 else -1.0
+		var sy := 1.0 if corner < 2 else -1.0
+		var h1 := ColorRect.new()
+		h1.color = col
+		h1.size = Vector2(46, 3)
+		h1.position = Vector2(x if sx > 0 else x - 46, yy if sy > 0 else yy - 3)
+		h1.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		ui.add_child(h1)
+		var v1 := ColorRect.new()
+		v1.color = col
+		v1.size = Vector2(3, 46)
+		v1.position = Vector2(x if sx > 0 else x - 3, yy if sy > 0 else yy - 46)
+		v1.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		ui.add_child(v1)
+	# scan lines
+	var img := Image.create(1, 4, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0, 0, 0, 0))
+	img.set_pixel(0, 0, Color(0, 0, 0, 0.18))
+	var scan := TextureRect.new()
+	scan.texture = ImageTexture.create_from_image(img)
+	scan.stretch_mode = TextureRect.STRETCH_TILE
+	scan.set_anchors_preset(Control.PRESET_FULL_RECT)
+	scan.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	scan.modulate.a = 0.35
+	ui.add_child(scan)
+	# news ticker along the bottom edge
+	var strip := Panel.new()
+	strip.add_theme_stylebox_override("panel", UIKit.box(Color(0.02, 0.03, 0.05, 0.82), 0, 0, Color.TRANSPARENT, 0))
+	strip.position = Vector2(0, 1080 - 34)
+	strip.size = Vector2(1920, 34)
+	strip.clip_contents = true
+	strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ui.add_child(strip)
+	var tag := UIKit.label("  " + tr("NEWS") + "  ", 14, Color(0.02, 0.03, 0.05), true)
+	tag.add_theme_stylebox_override("normal", UIKit.box(UIKit.ACCENT, 0, 0, Color.TRANSPARENT, 6))
+	tag.position = Vector2(0, 5)
+	tag.z_index = 2
+	strip.add_child(tag)
+	_ticker_label = UIKit.label(_ticker_text(), 15, Color(0.82, 0.88, 0.95), true)
+	_ticker_label.position = Vector2(1920, 7)
+	strip.add_child(_ticker_label)
+	_ticker_x = 1920.0
+
+
+func _ticker_text() -> String:
+	var parts: Array = []
+	for e in DailyChallenges.current():
+		if not bool(e.done):
+			parts.append(tr("DAILY") + ": " + DailyChallenges.text(String(e.id)))
+			break
+	var li: Dictionary = Stats.level_info()
+	parts.append(tr("LEVEL %d") % int(li.level) + " — " + tr("%d XP to the next level") % (int(li.need) - int(li.into)))
+	parts.append(tr("Matches played: %d") % int(Stats.data.matches) + "  •  " + tr("Wins: %d") % int(Stats.data.wins))
+	var tips := ["Tip: hold C to crouch — less spread and a smaller target.", "Tip: the Arc Caster jumps to a second opponent.",
+		"Tip: Nova grenades fly in an arc — aim a little higher at long range.", "Tip: press F to inspect your weapon.",
+		"Tip: Z / X / B give orders to your bot teammates.", "Tip: medals give bonus XP — try for SURVIVOR!",
+		"Tip: unlock weapon skins in the REWARDS menu.", "Tip: in Capture the Flag your own flag must be home to score."]
+	tips.shuffle()
+	for k in 3:
+		parts.append(tr(tips[k]))
+	return "      •      ".join(parts)
+
+
+func _animate_ui(delta: float) -> void:
+	if _ticker_label:
+		_ticker_x -= delta * 90.0
+		if _ticker_x < -_ticker_label.size.x:
+			_ticker_x = 1920.0
+			_ticker_label.text = _ticker_text()
+		_ticker_label.position.x = _ticker_x + 70.0
+	if _logo_shine:
+		var cyc := fmod(_time, 5.5)
+		_logo_shine.position.x = -300.0 + cyc / 1.2 * 1300.0 if cyc < 1.2 else -300.0
+	if not _glitch.is_empty():
+		var g := fmod(_time, 6.3)
+		var on := g > 6.0 or (g > 3.1 and g < 3.18)
+		(_glitch[0] as Label).visible = on
+		(_glitch[1] as Label).visible = on
+		if on:
+			(_glitch[0] as Label).position = Vector2(randf_range(-6, -2), randf_range(-2, 2))
+			(_glitch[1] as Label).position = Vector2(randf_range(2, 6), randf_range(-2, 2))
+	if nav_buttons.has("PLAY"):
+		var glow: ColorRect = (nav_buttons["PLAY"] as Node).get_node_or_null("Glow")
+		if glow:
+			glow.color.a = 0.08 + (sin(_time * 3.0) * 0.5 + 0.5) * 0.14
+	for k in nav_buttons.keys():
+		var bar: Control = (nav_buttons[k] as Node).get_node_or_null("Bar")
+		if bar:
+			bar.visible = k == current_section
 
 
 func _update_summary() -> void:
@@ -405,6 +714,14 @@ func show_section(s: String) -> void:
 			sc.add_child(inner)
 			_build_stats(inner)
 	current_panel = panel
+	# children appear one after another
+	var kids := v.get_children()
+	for ci in kids.size():
+		var c: CanvasItem = kids[ci]
+		c.modulate.a = 0.0
+		var ct := c.create_tween()
+		ct.tween_interval(0.08 + ci * 0.045)
+		ct.tween_property(c, "modulate:a", 1.0, 0.22)
 	panel.modulate.a = 0.0
 	var t2 := create_tween().set_parallel(true)
 	t2.tween_property(panel, "modulate:a", 1.0, 0.25)

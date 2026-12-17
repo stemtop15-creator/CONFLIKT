@@ -5,6 +5,15 @@ extends RefCounted
 ## Godot; formatted strings use tr()/TranslationServer.translate() in code.
 
 const RU := {
+	"NEWS": "НОВОСТИ", "DAILY": "ЗАДАНИЕ ДНЯ", "%d XP to the next level": "до следующего уровня %d XP", "Matches played: %d": "Сыграно матчей: %d", "Wins: %d": "Побед: %d",
+	"Tip: hold C to crouch — less spread and a smaller target.": "Совет: удерживайте C — присед уменьшает разброс и делает вас меньшей целью.",
+	"Tip: the Arc Caster jumps to a second opponent.": "Совет: молния Arc Caster перескакивает на второго соперника.",
+	"Tip: Nova grenades fly in an arc — aim a little higher at long range.": "Совет: гранаты Nova летят по дуге — на дальней дистанции цельтесь выше.",
+	"Tip: press F to inspect your weapon.": "Совет: нажмите F, чтобы осмотреть оружие.",
+	"Tip: Z / X / B give orders to your bot teammates.": "Совет: Z / X / B — приказы ботам-союзникам.",
+	"Tip: medals give bonus XP — try for SURVIVOR!": "Совет: медали дают бонусный опыт — попробуйте получить «Выживший»!",
+	"Tip: unlock weapon skins in the REWARDS menu.": "Совет: раскраски оружия открываются в меню «Награды».",
+	"Tip: in Capture the Flag your own flag must be home to score.": "Совет: в «Захвате флага» ваш флаг должен быть на базе, чтобы засчитать очко.",
 	"LOCKED": "ЗАКРЫТО",
 	"REWARDS": "НАГРАДЫ", "LEVEL ROAD": "ПУТЬ УРОВНЕЙ", "TRIM": "ОТДЕЛКА", "SKIN": "РАСКРАСКА", "WEAPON SKIN": "РАСКРАСКА ОРУЖИЯ",
 	"Preview:": "Показать:", "UNLOCKED": "ОТКРЫТО", "MEDALS  (%d earned)": "МЕДАЛИ  (получено: %d)",

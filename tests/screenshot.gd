@@ -26,6 +26,8 @@ func _ready() -> void:
 		await _shot_v5()
 	if what == "v6":
 		await _shot_v6()
+	if what == "v7":
+		await _shot_v7()
 	if what.begins_with("map") and what != "maps":
 		await _shot_map(int(what.substr(3)))
 	get_tree().quit()
@@ -284,4 +286,21 @@ func _shot_v6() -> void:
 	await _wait(260)
 	await _save("v6_results")
 	g.queue_free()
+	Settings.data.gameplay.language = "en"
+
+
+## New main menu look.
+func _shot_v7() -> void:
+	Settings.data.gameplay.language = "ru"
+	Settings.apply_ui()
+	var menu: Node = load(Game.MENU_SCENE).instantiate()
+	add_child(menu)
+	await _wait(10)
+	menu.show_section("CHARACTER")
+	await _wait(150)
+	await _save("v7_character")
+	menu.show_section("REWARDS")
+	await _wait(150)
+	await _save("v7_rewards")
+	menu.queue_free()
 	Settings.data.gameplay.language = "en"
