@@ -59,6 +59,18 @@ const TEAM_DESC := [
 	"Fast, bold and relentless. Red armour plates with amber light strips.",
 ]
 const DIFFICULTIES := ["EASY", "NORMAL", "HARD"]
+## Cosmetic accent trims unlocked by player level.
+const TRIMS := [
+	{"id": "standard", "name": "STANDARD", "level": 1, "desc": "Team-coloured light strips."},
+	{"id": "gold", "name": "GOLD", "level": 3, "desc": "Polished gold accents."},
+	{"id": "neon", "name": "NEON", "level": 5, "desc": "Bright neon-green glow."},
+	{"id": "carbon", "name": "CARBON", "level": 8, "desc": "Stealthy dark carbon look."},
+	{"id": "prism", "name": "PRISM", "level": 12, "desc": "Animated rainbow light strips."},
+]
+const TITLES := [
+	{"name": "ROOKIE", "level": 1}, {"name": "CONTENDER", "level": 3}, {"name": "VETERAN", "level": 6},
+	{"name": "ELITE", "level": 10}, {"name": "LEGEND", "level": 15},
+]
 const FFA_COLORS := [
 	Color(0.2, 0.55, 1.0), Color(1.0, 0.3, 0.25), Color(0.3, 0.9, 0.4), Color(1.0, 0.8, 0.2),
 	Color(0.75, 0.35, 1.0), Color(0.2, 0.9, 0.9), Color(1.0, 0.5, 0.1), Color(1.0, 0.4, 0.75),
@@ -77,6 +89,9 @@ var player_team := 0
 var character := 0
 var team_size := 5
 var difficulty := 1
+var trim := 0
+## True while the TRAINING tutorial is running.
+var training := false
 ## Set by the results screen ("CHANGE MAP") so the menu opens a given panel.
 var menu_open_panel := ""
 ## Automated tests: overrides the match duration (seconds). -1 = normal.
@@ -94,13 +109,14 @@ func _load_from_settings() -> void:
 	map_index = clampi(last.map, 0, MAPS.size() - 1)
 	player_team = clampi(last.team, 0, 1)
 	character = clampi(last.character, 0, 3)
+	trim = clampi(int(last.get("trim", 0)), 0, TRIMS.size() - 1)
 	team_size = Settings.get_v("gameplay", "team_size")
 	difficulty = Settings.get_v("gameplay", "difficulty")
 
 
 ## Persists the current selection so it is restored next time the game starts.
 func save_selection() -> void:
-	Settings.data.last = {"mode": mode, "map": map_index, "team": player_team, "character": character}
+	Settings.data.last = {"mode": mode, "map": map_index, "team": player_team, "character": character, "trim": trim}
 	Settings.data.gameplay.team_size = team_size
 	Settings.data.gameplay.difficulty = difficulty
 	Settings.save_settings()
@@ -115,8 +131,23 @@ func get_map() -> Dictionary:
 
 
 func start_match() -> void:
+	training = false
 	save_selection()
 	Scenes.change_scene(GAME_SCENE)
+
+
+## Starts the step-by-step TRAINING tutorial on the BASE map.
+func start_training() -> void:
+	training = true
+	save_selection()
+	Scenes.change_scene(GAME_SCENE)
+
+
+## Trim currently usable (falls back to STANDARD if it is still locked).
+func active_trim_id() -> String:
+	if not Stats.is_trim_unlocked(trim):
+		return "standard"
+	return TRIMS[trim].id
 
 
 func go_to_menu(panel := "") -> void:

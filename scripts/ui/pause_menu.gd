@@ -31,7 +31,7 @@ func setup(p_match: Node) -> void:
 	var t := UIKit.label("PAUSED", 46, Color.WHITE, true)
 	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_main.add_child(t)
-	var sub := UIKit.label("%s  •  %s" % [m.mode.title, Game.get_map().name], 16, UIKit.MUTED, true)
+	var sub := UIKit.label("%s  •  %s" % [m.mode.title, m.map_data().name], 16, UIKit.MUTED, true)
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_main.add_child(sub)
 	_main.add_child(UIKit.spacer(8))

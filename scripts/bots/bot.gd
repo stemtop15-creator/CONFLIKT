@@ -107,6 +107,17 @@ func _think() -> void:
 	if visible_enemy:
 		dist_enemy = global_position.distance_to(visible_enemy.global_position)
 
+	# Bonuses: low energy -> look for ENERGY; otherwise grab anything close when calm.
+	var low := hp < 45.0
+	var pk: Pickup = match_node.find_pickup(self, "energy" if low else "", 30.0 if low else 14.0)
+	if pk and (low or (visible_enemy == null and randf() < 0.5)):
+		goal = {"pos": pk.global_position, "radius": 0.8, "hold": false, "key": "pickup"}
+		target_actor = null
+		_set_state(State.OBJECTIVE)
+		_go_to(pk.global_position, "")
+		_sprint_wish = randf() < P.sprint
+		return
+
 	# Evade: enemy very close while our tag is on cooldown (smarter bots only).
 	if visible_enemy and dist_enemy < 9.0 and (reload_left > 0.3 or hp < 35.0) and randf() < P.evade:
 		threat = visible_enemy

@@ -26,7 +26,56 @@ func _defaults() -> Dictionary:
 		"play_time": 0.0,
 		"modes": {},
 		"maps": {},
+		"xp": 0,
+		"training_done": false,
 	}
+
+
+# ---------------------------------------------------------------- progression
+## XP needed to go from level L to L+1.
+static func xp_for_level(level: int) -> int:
+	return 300 + 100 * level
+
+
+## {level, into (xp inside the level), need (xp to next level)}
+func level_info(total := -1) -> Dictionary:
+	var xp := int(data.xp) if total < 0 else total
+	var level := 1
+	while xp >= xp_for_level(level):
+		xp -= xp_for_level(level)
+		level += 1
+	return {"level": level, "into": xp, "need": xp_for_level(level)}
+
+
+func level() -> int:
+	return int(level_info().level)
+
+
+## Adds XP and returns {gained, old_level, new_level, unlocked: Array of trim names}.
+func add_xp(amount: int) -> Dictionary:
+	var old_level := level()
+	data.xp = int(data.xp) + maxi(0, amount)
+	var new_level := level()
+	var unlocked: Array = []
+	for t in Game.TRIMS:
+		if int(t.level) > old_level and int(t.level) <= new_level:
+			unlocked.append(t.name)
+	save_stats()
+	stats_changed.emit()
+	return {"gained": amount, "old_level": old_level, "new_level": new_level, "unlocked": unlocked}
+
+
+func title() -> String:
+	var lv := level()
+	var best: String = Game.TITLES[0].name
+	for t in Game.TITLES:
+		if lv >= int(t.level):
+			best = t.name
+	return best
+
+
+func is_trim_unlocked(i: int) -> bool:
+	return level() >= int(Game.TRIMS[clampi(i, 0, Game.TRIMS.size() - 1)].level)
 
 
 ## result: {mode_id, map_id, result ("win"/"loss"/"draw"), score, tags, duration}

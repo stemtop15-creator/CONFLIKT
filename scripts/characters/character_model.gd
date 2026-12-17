@@ -28,6 +28,8 @@ var armed := true
 var recoil := 0.0
 var weapon_id := -1
 var weapon_node: Node3D
+## Accent trim: "standard", "gold", "neon", "carbon", "prism".
+var trim := "standard"
 
 # --- rig
 var hips: Node3D
@@ -123,6 +125,8 @@ func build(p_variant: int, p_color: Color) -> void:
 	var prev_weapon := weapon_id
 	weapon_id = -1
 	set_weapon(maxi(prev_weapon, 0))
+	if trim != "standard":
+		set_trim(trim)
 	set_first_person(_first_person)
 
 
@@ -187,10 +191,31 @@ func set_team_color(c: Color) -> void:
 	team_color = c
 	for m in _team_mats:
 		m.albedo_color = c
+	_apply_accent(_accent_color())
+
+
+func set_trim(t: String) -> void:
+	trim = t
+	_apply_accent(_accent_color())
+	for m in _team_mats:
+		m.albedo_color = team_color.darkened(0.45) if trim == "carbon" else team_color
+		m.metallic = 0.6 if trim == "gold" else 0.05
+
+
+func _accent_color() -> Color:
+	match trim:
+		"gold": return Color(1.0, 0.8, 0.3)
+		"neon": return Color(0.35, 1.0, 0.55)
+		"carbon": return Color(0.75, 0.78, 0.82)
+		"prism": return Color.from_hsv(fmod(_time * 0.25, 1.0), 0.75, 1.0)
+	return team_color.lightened(0.35)
+
+
+func _apply_accent(c: Color) -> void:
 	for m in _accent_mats:
-		m.emission = c.lightened(0.35)
+		m.emission = c
 		if m.shading_mode == BaseMaterial3D.SHADING_MODE_UNSHADED:
-			m.albedo_color = c.lightened(0.35)
+			m.albedo_color = c
 
 
 ## In first person the body only casts shadows so it never blocks the camera.
@@ -210,6 +235,8 @@ func _process(delta: float) -> void:
 		return
 	_time += delta
 	var k := 1.0 - exp(-SMOOTH * delta)
+	if trim == "prism":
+		_apply_accent(_accent_color())
 
 	if on_floor and not _was_on_floor and vertical_velocity < -2.0:
 		_land_timer = 0.22
@@ -219,7 +246,7 @@ func _process(delta: float) -> void:
 	_crouch_amt = move_toward(_crouch_amt, 1.0 if crouch else 0.0, delta * 6.0)
 	recoil = maxf(0.0, recoil - delta * 8.0)
 	if weapon_node:
-		weapon_node.visible = emote == ""
+		weapon_node.visible = emote == "" and armed
 	if emote == "victory":
 		_anim_victory(k)
 		return

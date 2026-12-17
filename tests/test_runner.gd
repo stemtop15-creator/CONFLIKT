@@ -28,6 +28,9 @@ func _ready() -> void:
 	await _test_navigation_all_maps()
 	await _test_player_and_tag()
 	await _test_physics()
+	_test_sounds_and_progression()
+	await _test_bonuses_minimap_scoreboard()
+	await _test_training()
 	var combos: Array = []
 	if quick:
 		combos = [[0, 0], [1, 1], [2, 2], [3, 3]]
@@ -165,7 +168,7 @@ func _test_main_menu() -> void:
 	add_child(menu)
 	await frames(10)
 	check("Main menu loads with 3D background", menu.camera != null and menu.hero != null)
-	for s in ["PLAY", "GAME MODES", "TEAM SELECTION", "CHARACTER", "MAP SELECTION", "SETTINGS", "STATISTICS"]:
+	for s in ["PLAY", "TRAINING", "GAME MODES", "TEAM SELECTION", "CHARACTER", "MAP SELECTION", "SETTINGS", "STATISTICS"]:
 		menu.nav_buttons[s].pressed.emit()
 		await frames(3)
 		check("Menu button opens section: " + s, menu.current_section == s and menu.current_panel != null)
@@ -609,6 +612,121 @@ func _test_physics() -> void:
 	Settings.apply_all()
 	g.queue_free()
 	await frames(5)
+
+
+func _test_sounds_and_progression() -> void:
+	print("\n# Sounds and progression")
+	var ids := ["click", "hover", "step", "jump", "land", "shoot_blaster", "shoot_scatter", "shoot_rail", "reload", "hit",
+		"hurt", "tag", "tagged", "respawn", "pickup", "capture", "zone_lost", "objective", "beep", "go", "win", "lose"]
+	var bad: Array = []
+	for id in ids:
+		var st := Audio.get_stream(id)
+		if st == null or not (st is AudioStreamWAV) or st.get_length() < 0.02:
+			bad.append(id)
+	check("All %d sound effects are generated" % ids.size(), bad.is_empty(), str(bad))
+	var music: AudioStream = Audio._synth("music_menu")
+	check("Menu music loop is generated (%.1f s)" % music.get_length(), music != null and music.get_length() > 5.0)
+	var saved: Dictionary = Stats.data.duplicate(true)
+	Stats.data.xp = 0
+	check("New player is level 1", Stats.level() == 1 and Stats.title() == "ROOKIE")
+	var r := Stats.add_xp(Stats.xp_for_level(1) + Stats.xp_for_level(2) + 10)
+	check("XP raises the level (1 -> %d)" % int(r.new_level), int(r.new_level) == 3)
+	check("Level 3 unlocks the GOLD trim", "GOLD" in r.unlocked and Stats.is_trim_unlocked(1) and not Stats.is_trim_unlocked(2))
+	check("Title changes with level", Stats.title() == "CONTENDER")
+	Stats.data = saved
+	Stats.save_stats()
+
+
+func _test_bonuses_minimap_scoreboard() -> void:
+	print("\n# Bonuses, minimap and scoreboard")
+	var g := await _start_game(0, 1, 3, 120.0)
+	var p: PlayerActor = g.player
+	check("Bonuses are placed on the map (%d)" % g.pickups.size(), g.pickups.size() >= 3)
+	var types := {}
+	for pk in g.pickups:
+		types[pk.type] = pk
+	check("All three bonus types exist", types.has("speed") and types.has("armor") and types.has("energy"))
+	for a in g.actors:
+		if a != p:
+			a.set_physics_process(false)
+			a.global_position = Vector3(50, 0.1, 50)
+	# Energy
+	p.hp = 30.0
+	p.regen_delay = 99.0
+	var e: Pickup = types["energy"]
+	p.global_position = e.global_position + Vector3(0, 0.1, 0)
+	await frames(3)
+	check("ENERGY bonus restores full energy", p.hp >= Weapons.MAX_HP and not e.available)
+	# Speed
+	var sp: Pickup = types["speed"]
+	p.global_position = sp.global_position + Vector3(0, 0.1, 0)
+	await frames(3)
+	check("SPEED bonus gives a speed boost", p.speed_boost > 5.0)
+	# Armor
+	var ar: Pickup = types["armor"]
+	p.global_position = ar.global_position + Vector3(0, 0.1, 0)
+	await frames(3)
+	check("ARMOR bonus gives armor", p.armor >= Pickup.ARMOR_AMOUNT - 0.1)
+	var enemy: Actor = null
+	for a in g.actors:
+		if a.team != p.team:
+			enemy = a
+			break
+	enemy.shield_time = 0.0
+	if enemy.is_out:
+		enemy.respawn()
+		enemy.shield_time = 0.0
+	p.hp = Weapons.MAX_HP
+	g.apply_damage(enemy, p, 40.0, p.global_position)
+	check("Armor absorbs damage before energy", p.hp >= Weapons.MAX_HP - 0.1 and p.armor < Pickup.ARMOR_AMOUNT)
+	check("Taken bonus respawns later", not e.available and e.respawn_left > 0.0)
+	# Minimap & scoreboard
+	check("Minimap is shown", g.hud.minimap != null and g.hud.minimap.is_visible_in_tree())
+	Input.action_press("scoreboard")
+	await frames(20)
+	check("TAB shows the scoreboard", g.hud.scoreboard.visible and g.hud._sb_grid.get_child_count() >= 6 * (g.actors.size() + 1) - 6)
+	Input.action_release("scoreboard")
+	await frames(3)
+	check("Releasing TAB hides the scoreboard", not g.hud.scoreboard.visible)
+	g.queue_free()
+	await frames(5)
+
+
+func _test_training() -> void:
+	print("\n# Training tutorial")
+	var saved: Dictionary = Stats.data.duplicate(true)
+	Game.training = true
+	var g := await _start_game(0, 0, 2, 3600.0)
+	check("Training runs on the BASE map", g.map.map_title == "BASE")
+	check("Training spawns the player and 3 targets only", g.actors.size() == 4)
+	var tm = g.mode
+	check("Training starts at step 1", tm.step == 0)
+	# Real input for the first steps
+	var p: PlayerActor = g.player
+	p.yaw += 3.0
+	await frames(70)
+	check("Step LOOK completes after looking around", tm.step >= 1)
+	p.yaw = 0.0
+	Input.action_press("move_forward")
+	await seconds(2.5)
+	Input.action_release("move_forward")
+	await frames(70)
+	check("Step MOVE completes after walking", tm.step >= 2)
+	# Fast-forward the remaining steps
+	var guard := 0
+	while g.state == "playing" and guard < 40:
+		tm.complete_step()
+		await frames(60)
+		guard += 1
+	check("All training steps can be completed (%d)" % tm.STEPS.size(), tm.step >= tm.STEPS.size())
+	check("Training ends with the results screen", g.state == "ended")
+	await seconds(3.0)
+	check("Training gives XP", int(g.xp_result.get("gained", 0)) > 0 and g.results.shown)
+	Game.training = false
+	g.queue_free()
+	await frames(5)
+	Stats.data = saved
+	Stats.save_stats()
 
 
 func _start_game(map_i: int, mode_i: int, team_size := 3, duration := 60.0) -> Node:

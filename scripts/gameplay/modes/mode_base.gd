@@ -18,6 +18,20 @@ func is_ffa() -> bool:
 	return false
 
 
+## Bonuses (speed / armor / energy) appear on the map in this mode.
+func uses_pickups() -> bool:
+	return true
+
+
+func on_pickup(_who: Actor, _pk: Pickup) -> void:
+	pass
+
+
+## Optional replacement for the timer text (training shows its step).
+func timer_text() -> String:
+	return ""
+
+
 func on_match_start() -> void:
 	pass
 

@@ -48,6 +48,12 @@ var look_yaw := 0.0
 var last_tagged_by: Actor = null
 var crouching := false
 
+# Bonuses
+var speed_boost := 0.0   # seconds left
+var armor := 0.0         # absorbs damage before energy
+## Match time of the last shot (the minimap reveals enemies that fire).
+var last_shot := -100.0
+
 # Energy and weapons
 var hp := Weapons.MAX_HP
 var regen_delay := 0.0
@@ -238,6 +244,8 @@ func move_actor(dir: Vector3, sprint: bool, want_jump: bool, delta: float) -> vo
 	var target_speed := (RUN_SPEED if sprint and not crouching else WALK_SPEED) * speed_mult
 	if crouching:
 		target_speed *= CROUCH_SPEED_MULT
+	if speed_boost > 0.0:
+		target_speed *= Pickup.SPEED_MULT
 	if frozen or is_out:
 		dir = Vector3.ZERO
 	var hv := Vector3(velocity.x, 0.0, velocity.z)
@@ -312,6 +320,7 @@ func return_to_area() -> void:
 # ---------------------------------------------------------------- timers
 func actor_tick(delta: float) -> void:
 	fire_cooldown = maxf(0.0, fire_cooldown - delta)
+	speed_boost = maxf(0.0, speed_boost - delta)
 	if reload_left > 0.0:
 		reload_left -= delta
 		if reload_left <= 0.0:
@@ -368,6 +377,7 @@ func fire_at(aim_point: Vector3, extra_spread := 0.0) -> bool:
 		return false
 	ammo[weapon_index] -= 1
 	fire_cooldown = float(w.rate)
+	last_shot = float(match_node.elapsed)
 	var muzzle := get_muzzle_position()
 	var base_dir := (aim_point - muzzle)
 	if base_dir.length() < 0.1:
@@ -435,6 +445,8 @@ func respawn() -> void:
 	velocity = Vector3.ZERO
 	shield_time = SHIELD_TIME
 	hp = Weapons.MAX_HP
+	speed_boost = 0.0
+	armor = 0.0
 	for i in ammo.size():
 		ammo[i] = int(Weapons.DEFS[i].mag)
 	reload_left = 0.0

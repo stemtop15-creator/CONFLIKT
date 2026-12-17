@@ -33,6 +33,8 @@ func show_results(p_match: Node) -> void:
 
 	var r: String = m.player_result
 	var head_text := "VICTORY" if r == "win" else ("DEFEAT" if r == "loss" else "DRAW")
+	if Game.training:
+		head_text = "WELL DONE!"
 	var head_col := Color(0.5, 1.0, 0.6) if r == "win" else (Color(1.0, 0.45, 0.4) if r == "loss" else Color(1, 0.85, 0.3))
 	var head := UIKit.label(head_text, 64, head_col, true)
 	head.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -45,7 +47,7 @@ func show_results(p_match: Node) -> void:
 		info = "Your score: %d   •   " % m.player.score
 	else:
 		info = "Final score  %s  %s : %s  %s   •   " % [Game.TEAM_SHORT[0], m.mode.score_text(0), m.mode.score_text(1), Game.TEAM_SHORT[1]]
-	info += "Duration %s   •   %s   •   %s   •   %s" % [UIKit.format_time(m.elapsed), m.mode.title, Game.get_map().name, Game.DIFFICULTIES[Game.difficulty]]
+	info += "Duration %s   •   %s   •   %s   •   %s" % [UIKit.format_time(m.elapsed), m.mode.title, m.map_data().name, Game.DIFFICULTIES[Game.difficulty]]
 	var il := UIKit.label(info, 18, UIKit.MUTED, true)
 	il.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(il)
@@ -78,6 +80,8 @@ func show_results(p_match: Node) -> void:
 		for c in cells.size():
 			var l := UIKit.label(cells[c], 19, col, is_me or c == 4)
 			grid.add_child(l)
+	v.add_child(UIKit.spacer(4))
+	_build_xp(v)
 	v.add_child(UIKit.spacer(8))
 	var row := HBoxContainer.new()
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -96,3 +100,47 @@ func show_results(p_match: Node) -> void:
 	var t := create_tween().set_parallel(true)
 	t.tween_property(root, "modulate:a", 1.0, 0.35)
 	t.tween_property(panel, "scale", Vector2.ONE, 0.4).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+
+
+## XP gained this match with an animated level bar, level-up and unlocks.
+func _build_xp(v: VBoxContainer) -> void:
+	var xr: Dictionary = m.xp_result
+	if xr.is_empty():
+		return
+	var box := UIKit.panel(Color(0.07, 0.09, 0.13, 0.95), 10, 16)
+	v.add_child(box)
+	var bv := VBoxContainer.new()
+	bv.add_theme_constant_override("separation", 6)
+	box.add_child(bv)
+	var h := HBoxContainer.new()
+	bv.add_child(h)
+	var gained := UIKit.label("+%d XP" % int(xr.gained), 26, UIKit.GOLD, true)
+	h.add_child(gained)
+	var lvl := UIKit.label("", 20, Color.WHITE, true)
+	lvl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lvl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	h.add_child(lvl)
+	var bar := ProgressBar.new()
+	bar.custom_minimum_size = Vector2(0, 14)
+	bar.show_percentage = false
+	bar.add_theme_stylebox_override("fill", UIKit.box(UIKit.GOLD, 5, 0, Color.TRANSPARENT, 0))
+	bv.add_child(bar)
+	var before: Dictionary = Stats.level_info(int(xr.xp_before))
+	var after: Dictionary = Stats.level_info()
+	lvl.text = "LEVEL %d  •  %s" % [int(after.level), Stats.title()]
+	bar.max_value = float(before.need)
+	bar.value = float(before.into)
+	var t := create_tween()
+	t.tween_interval(0.5)
+	if int(after.level) > int(before.level):
+		t.tween_property(bar, "value", float(before.need), 0.6)
+		t.tween_callback(func() -> void:
+			bar.max_value = float(after.need)
+			bar.value = 0.0
+			Audio.play("objective"))
+	t.tween_property(bar, "value", float(after.into), 0.7)
+	if int(xr.new_level) > int(xr.old_level):
+		var up := UIKit.label("LEVEL UP!  %d  >  %d" % [int(xr.old_level), int(xr.new_level)], 22, Color(0.5, 1.0, 0.6), true)
+		bv.add_child(up)
+	for u in xr.unlocked:
+		bv.add_child(UIKit.label("UNLOCKED: %s TRIM  (CHARACTER menu)" % u, 18, UIKit.ACCENT, true))

@@ -6,6 +6,8 @@ extends Node3D
 signal tag_event(tagger: Actor, target: Actor)
 signal match_ended
 
+const TRAINING_SCRIPT := preload("res://scripts/gameplay/modes/training_mode.gd")
+const TRAINING_MAP := 3
 const MODE_SCRIPTS := [
 	preload("res://scripts/gameplay/modes/team_score_mode.gd"),
 	preload("res://scripts/gameplay/modes/capture_point_mode.gd"),
@@ -32,21 +34,25 @@ var elapsed := 0.0
 var winner_team := -1
 var winner_actor: Actor = null
 var player_result := ""
+var pickups: Array = []
+## Filled at the end: {gained, old_level, new_level, unlocked, xp_before}
+var xp_result: Dictionary = {}
 var _last_beep := 4
 
 
 func _ready() -> void:
 	Audio.play_music("game")
-	var packed: PackedScene = load(Game.get_map().scene)
+	var packed: PackedScene = load(map_data().scene)
 	map = packed.instantiate()
 	add_child(map)
-	mode = MODE_SCRIPTS[Game.mode].new()
+	mode = TRAINING_SCRIPT.new() if Game.training else MODE_SCRIPTS[Game.mode].new()
 	mode.name = "Mode"
 	add_child(mode)
 	mode.setup(self)
 	time_left = Game.duration_override if Game.duration_override > 0.0 else mode.duration
 	_spawn_actors()
 	mode.on_match_start()
+	_spawn_pickups()
 	hud = HUD_SCRIPT.new()
 	add_child(hud)
 	hud.setup(self)
@@ -60,6 +66,11 @@ func _ready() -> void:
 	if not Settings.is_headless():
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	state = "countdown"
+
+
+## Map of this match (TRAINING always uses BASE).
+func map_data() -> Dictionary:
+	return Game.MAPS[TRAINING_MAP] if Game.training else Game.get_map()
 
 
 func is_ffa() -> bool:
@@ -80,11 +91,14 @@ func _spawn_actors() -> void:
 	var pteam := 0 if ffa else Game.player_team
 	var pcolor: Color = Game.FFA_COLORS[0] if ffa else Game.TEAM_COLORS[pteam]
 	player.setup_player(self, pteam, pcolor, Game.character)
+	player.model.set_trim(Game.active_trim_id())
 	add_child(player)
 	actors.append(player)
 
 	var bot_specs: Array = []
-	if ffa:
+	if Game.training:
+		pass  # only the player; the training mode adds its targets
+	elif ffa:
 		for i in ts * 2 - 1:
 			bot_specs.append({"team": i + 1, "color": Game.FFA_COLORS[(i + 1) % Game.FFA_COLORS.size()]})
 	else:
@@ -181,6 +195,10 @@ func _physics_process(delta: float) -> void:
 			elapsed += delta
 			time_left -= delta
 			mode.tick(delta)
+			for pk in pickups:
+				var who: Actor = pk.tick(delta, actors)
+				if who:
+					_on_pickup(who, pk)
 			if mode.check_end():
 				_end_match()
 			elif time_left <= 0.0:
@@ -227,7 +245,12 @@ func apply_damage(attacker: Actor, target: Actor, amount: float, at: Vector3) ->
 		if target.shield_time > 0.0 and attacker == player:
 			hud.on_player_hit(target, false)
 		return false
-	target.hp -= amount
+	var to_energy := amount
+	if target.armor > 0.0:
+		var absorbed := minf(target.armor, amount)
+		target.armor -= absorbed
+		to_energy -= absorbed
+	target.hp -= to_energy
 	target.regen_delay = Weapons.REGEN_DELAY
 	# Knockback: hits shove the target away from the attacker.
 	var push := target.global_position - attacker.global_position
@@ -286,6 +309,49 @@ func find_hunt_target(bot) -> Actor:
 	return best
 
 
+# ================================================================= bonuses
+## Places SPEED / ARMOR / ENERGY bonuses on reachable roam points of the map.
+func _spawn_pickups() -> void:
+	if not mode.uses_pickups():
+		return
+	var pts: Array = map.roam_points.duplicate()
+	var types := ["energy", "speed", "armor"]
+	var count := mini(6, pts.size())
+	for i in count:
+		# Spread them out: take every n-th roam point.
+		var p: Vector3 = pts[int(i * pts.size() / float(count))]
+		add_pickup(types[i % 3], p)
+
+
+func add_pickup(type: String, p: Vector3) -> Pickup:
+	var pk := Pickup.new()
+	add_child(pk)
+	pk.global_position = p
+	pk.setup(type)
+	pickups.append(pk)
+	return pk
+
+
+func _on_pickup(who: Actor, pk: Pickup) -> void:
+	if who == player:
+		hud.announce("%s!" % Pickup.TYPES[pk.type].name, Pickup.TYPES[pk.type].color)
+	mode.on_pickup(who, pk)
+
+
+## Nearest available bonus for a bot (optionally of one type) within max_dist.
+func find_pickup(bot: Actor, want_type: String, max_dist: float) -> Pickup:
+	var best: Pickup = null
+	var best_d := max_dist
+	for pk in pickups:
+		if not pk.available or (want_type != "" and pk.type != want_type):
+			continue
+		var d := bot.global_position.distance_to(pk.global_position)
+		if d < best_d:
+			best_d = d
+			best = pk
+	return best
+
+
 func random_roam_point() -> Vector3:
 	if map.roam_points.is_empty():
 		return Vector3.ZERO
@@ -310,10 +376,18 @@ func _end_match() -> void:
 		var won: bool = (a == winner_actor) if ffa else (winner_team >= 0 and a.team == winner_team)
 		a.model.play_emote("victory" if won else ("defeat" if (ffa or winner_team >= 0) else ""))
 	Audio.play("win" if player_result == "win" else "lose")
-	Stats.record_match({
-		"mode_id": mode.mode_id, "map_id": Game.get_map().id, "result": player_result,
-		"score": player.score, "tags": player.tags, "duration": elapsed,
-	})
+	var xp_before := int(Stats.data.xp)
+	if Game.training:
+		xp_result = Stats.add_xp(150 if not Stats.data.training_done else 25)
+		Stats.data.training_done = true
+		Stats.save_stats()
+	else:
+		Stats.record_match({
+			"mode_id": mode.mode_id, "map_id": map_data().id, "result": player_result,
+			"score": player.score, "tags": player.tags, "duration": elapsed,
+		})
+		xp_result = Stats.add_xp(match_xp())
+	xp_result["xp_before"] = xp_before
 	hud.show_end_banner()
 	match_ended.emit()
 	# Switch to a third-person view so the player sees their own emote.
@@ -328,7 +402,19 @@ func _end_match() -> void:
 	results.show_results(self)
 
 
+## XP for this match: participation + performance + result, scaled by difficulty.
+func match_xp() -> int:
+	var xp := 50 + player.score * 10 + player.tags * 5
+	match player_result:
+		"win": xp += 200
+		"draw": xp += 100
+	xp = int(xp * [0.75, 1.0, 1.5][clampi(Game.difficulty, 0, 2)])
+	return xp
+
+
 func winner_text() -> String:
+	if Game.training:
+		return "TRAINING COMPLETE"
 	if is_ffa():
 		if winner_actor == null:
 			return "NO WINNER — TOP SCORES ARE TIED"

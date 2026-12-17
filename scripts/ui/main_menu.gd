@@ -5,7 +5,7 @@ extends Node3D
 ## STATISTICS and EXIT. Every section is functional and has a BACK button.
 
 const BACKDROP := preload("res://scripts/maps/menu_backdrop.gd")
-const SECTIONS := ["PLAY", "GAME MODES", "TEAM SELECTION", "CHARACTER", "MAP SELECTION", "SETTINGS", "STATISTICS", "EXIT"]
+const SECTIONS := ["PLAY", "TRAINING", "GAME MODES", "TEAM SELECTION", "CHARACTER", "MAP SELECTION", "SETTINGS", "STATISTICS", "EXIT"]
 
 var camera: Camera3D
 var hero: CharacterModel
@@ -86,8 +86,12 @@ func _build_world() -> void:
 func _refresh_characters() -> void:
 	var team: int = Game.player_team
 	hero.build(Game.character, Game.TEAM_COLORS[team])
+	hero.set_trim(Game.active_trim_id())
 	mate.build((Game.character + 1) % 4, Game.TEAM_COLORS[team])
 	rival.build((Game.character + 2) % 4, Game.TEAM_COLORS[1 - team])
+	# Relaxed poses in the menu (no weapons pointed at the viewer)
+	for c in [hero, mate, rival]:
+		c.armed = false
 
 
 func _process(delta: float) -> void:
@@ -175,14 +179,33 @@ func _build_ui() -> void:
 	bar_r.custom_minimum_size = Vector2(70, 5)
 	bar_r.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	tag_row.add_child(bar_r)
+	# Player profile: level, title and XP bar
+	var prof := HBoxContainer.new()
+	prof.add_theme_constant_override("separation", 12)
+	logo_box.add_child(UIKit.spacer(14))
+	logo_box.add_child(prof)
+	var li: Dictionary = Stats.level_info()
+	var lv := UIKit.label("LVL %d" % int(li.level), 22, UIKit.GOLD, true)
+	prof.add_child(lv)
+	var pv := VBoxContainer.new()
+	pv.add_theme_constant_override("separation", 2)
+	prof.add_child(pv)
+	pv.add_child(UIKit.label("%s   •   %d / %d XP" % [Stats.title(), int(li.into), int(li.need)], 14, UIKit.MUTED, true))
+	var xb := ProgressBar.new()
+	xb.custom_minimum_size = Vector2(260, 8)
+	xb.show_percentage = false
+	xb.max_value = float(li.need)
+	xb.value = float(li.into)
+	xb.add_theme_stylebox_override("fill", UIKit.box(UIKit.GOLD, 4, 0, Color.TRANSPARENT, 0))
+	pv.add_child(xb)
 	# Navigation buttons
 	var nav := VBoxContainer.new()
-	nav.position = Vector2(80, 300)
+	nav.position = Vector2(80, 290)
 	nav.custom_minimum_size = Vector2(380, 0)
 	nav.add_theme_constant_override("separation", 10)
 	ui.add_child(nav)
 	for s in SECTIONS:
-		var b := UIKit.button(s, show_section.bind(s), Vector2(380, 60))
+		var b := UIKit.button(s, show_section.bind(s), Vector2(380, 56))
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		b.add_theme_font_size_override("font_size", 24)
 		if s == "PLAY":
@@ -281,6 +304,7 @@ func show_section(s: String) -> void:
 	v.add_child(accent)
 	match s:
 		"PLAY": _build_play(v)
+		"TRAINING": _build_training(v)
 		"GAME MODES": _build_modes(v)
 		"TEAM SELECTION": _build_teams(v)
 		"CHARACTER": _build_characters(v)
@@ -435,6 +459,23 @@ func _start_match() -> void:
 	Game.start_match()
 
 
+# ---------------------------------------------------------------- TRAINING
+func _build_training(v: VBoxContainer) -> void:
+	v.add_child(UIKit.label("A guided tutorial on the BASE map. Learn every control step by step.", 18, UIKit.MUTED))
+	var steps := preload("res://scripts/gameplay/modes/training_mode.gd").STEPS
+	var g := _grid(v, 2)
+	for i in steps.size():
+		var row := UIKit.label("%2d.  %s" % [i + 1, steps[i].title], 19, Color.WHITE, true)
+		row.custom_minimum_size = Vector2(420, 30)
+		g.add_child(row)
+	var done: bool = Stats.data.training_done
+	v.add_child(UIKit.label("Reward: +150 XP for the first completion" if not done else "Completed before — replay anytime (+25 XP).", 17, UIKit.GOLD, true))
+	var start := UIKit.button("START TRAINING", func() -> void: Game.start_training(), Vector2(0, 70))
+	start.add_theme_font_size_override("font_size", 28)
+	start.add_theme_stylebox_override("normal", UIKit.box(Color(0.05, 0.55, 0.75, 0.98), 10, 2, UIKit.ACCENT, 18))
+	v.add_child(start)
+
+
 # ---------------------------------------------------------------- MODES
 func _build_modes(v: VBoxContainer) -> void:
 	v.add_child(UIKit.label("Each mode has its own rules, scoring, HUD and end condition.", 18, UIKit.MUTED))
@@ -489,6 +530,23 @@ func _build_characters(v: VBoxContainer) -> void:
 			_update_summary()
 			_refresh_section(), Vector2(430, 130)))
 	v.add_child(UIKit.label("All characters have identical abilities — the choice is cosmetic.", 15, UIKit.MUTED))
+	# Accent trims unlocked by level
+	v.add_child(UIKit.label("ACCENT TRIM  —  your level: %d" % Stats.level(), 18, UIKit.TEXT, true))
+	var tg := _grid(v, 5)
+	for i in Game.TRIMS.size():
+		var tr: Dictionary = Game.TRIMS[i]
+		var unlocked := Stats.is_trim_unlocked(i)
+		var b := UIKit.button(tr.name if unlocked else "LVL %d" % int(tr.level), func() -> void:
+			if Stats.is_trim_unlocked(i):
+				Game.trim = i
+				Game.save_selection()
+				_refresh_characters()
+				_refresh_section(), Vector2(160, 50))
+		b.disabled = not unlocked
+		b.tooltip_text = tr.desc
+		if i == Game.trim and unlocked:
+			b.add_theme_stylebox_override("normal", UIKit.box(Color(0.06, 0.42, 0.58, 0.95), 8, 2, UIKit.ACCENT, 18))
+		tg.add_child(b)
 	v.add_child(UIKit.button("CONTINUE TO PLAY", show_section.bind("PLAY"), Vector2(0, 54)))
 
 

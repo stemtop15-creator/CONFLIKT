@@ -136,31 +136,125 @@ func _load_override(id: String) -> AudioStream:
 # ---------------------------------------------------------------- synthesis
 func _synth(id: String) -> AudioStream:
 	match id:
-		"click": return _wav(_blip(1100.0, 760.0, 0.06, 0.38, "square"))
-		"hover": return _wav(_blip(1500.0, 1650.0, 0.035, 0.18, "sine"))
-		"step": return _wav(_noise_burst(0.07, 0.35, 0.12))
-		"jump": return _wav(_blip(240.0, 560.0, 0.16, 0.35, "triangle"))
-		"land": return _wav(_mix(_noise_burst(0.12, 0.45, 0.07), _blip(130.0, 55.0, 0.13, 0.5, "sine"), 0.0))
-		"tag": return _wav(_mix(_blip(650.0, 1750.0, 0.17, 0.38, "square"), _blip(2300.0, 2700.0, 0.14, 0.22, "sine"), 0.06))
-		"miss": return _wav(_blip(520.0, 360.0, 0.09, 0.22, "triangle"))
-		"tagged": return _wav(_blip(900.0, 170.0, 0.42, 0.42, "saw"))
-		"respawn": return _wav(_blip(300.0, 900.0, 0.3, 0.3, "sine"))
-		"capture": return _wav(_notes([523.25, 659.25, 783.99], 0.1, 0.35, "triangle"))
-		"zone_lost": return _wav(_notes([659.25, 523.25, 392.0], 0.1, 0.32, "triangle"))
-		"objective": return _wav(_notes([587.33, 880.0, 1174.66], 0.09, 0.35, "square"))
-		"shoot_blaster": return _wav(_mix(_blip(1100.0, 320.0, 0.09, 0.3, "square"), _noise_burst(0.05, 0.25, 0.4), 0.0))
-		"shoot_scatter": return _wav(_mix(_noise_burst(0.22, 0.55, 0.25), _blip(180.0, 60.0, 0.18, 0.45, "sine"), 0.0))
-		"shoot_rail": return _wav(_mix(_blip(2400.0, 180.0, 0.4, 0.3, "saw"), _blip(90.0, 40.0, 0.3, 0.4, "sine"), 0.0))
-		"reload": return _wav(_mix(_blip(700.0, 650.0, 0.04, 0.3, "square"), _blip(950.0, 900.0, 0.05, 0.3, "square"), 0.18))
-		"hit": return _wav(_blip(1900.0, 1900.0, 0.05, 0.28, "triangle"))
-		"hurt": return _wav(_mix(_blip(160.0, 70.0, 0.16, 0.5, "sine"), _noise_burst(0.1, 0.3, 0.1), 0.0))
-		"beep": return _wav(_blip(880.0, 880.0, 0.14, 0.32, "square"))
-		"go": return _wav(_blip(1320.0, 1320.0, 0.38, 0.35, "square"))
-		"win": return _wav(_notes([523.25, 659.25, 783.99, 1046.5], 0.16, 0.38, "square"))
-		"lose": return _wav(_notes([392.0, 349.23, 311.13, 261.63], 0.2, 0.36, "triangle"))
+		"click": return _wav(_lowpass(_blip(1250.0, 900.0, 0.045, 0.32, "square"), 0.35))
+		"hover": return _wav(_blip(1650.0, 1800.0, 0.03, 0.14, "sine"))
+		"step": return _wav(_lowpass(_noise_burst(0.075, 0.42, 0.18), 0.4))
+		"jump": return _wav(_mix(_sweep_noise(0.2, 0.22, 0.05, 0.35), _blip(220.0, 480.0, 0.14, 0.22, "sine"), 0.0))
+		"land": return _wav(_mix(_lowpass(_noise_burst(0.14, 0.55, 0.06), 0.3), _blip(110.0, 45.0, 0.16, 0.55, "sine"), 0.0))
+		"shoot_blaster": return _wav(_echo(_mix(_fm(1500.0, 280.0, 0.12, 0.34, 2.0, 1.5), _noise_burst(0.02, 0.4, 0.6), 0.0), 0.075, 0.28, 2))
+		"shoot_scatter": return _wav(_echo(_mix(_lowpass(_noise_burst(0.26, 0.7, 0.3), 0.25), _blip(140.0, 42.0, 0.22, 0.6, "sine"), 0.0), 0.11, 0.3, 2))
+		"shoot_rail": return _wav(_echo(_mix(_mix(_blip(300.0, 2600.0, 0.09, 0.18, "saw"), _fm(2600.0, 160.0, 0.38, 0.3, 0.5, 3.0), 0.08), _blip(80.0, 38.0, 0.35, 0.45, "sine"), 0.08), 0.14, 0.3, 3))
+		"reload": return _wav(_mix(_mix(_lowpass(_noise_burst(0.04, 0.5, 0.5), 0.5), _blip(720.0, 640.0, 0.04, 0.25, "square"), 0.0), _blip(980.0, 920.0, 0.05, 0.28, "square"), 0.22))
+		"hit": return _wav(_mix(_blip(2500.0, 2300.0, 0.04, 0.24, "triangle"), _blip(3600.0, 3600.0, 0.03, 0.1, "sine"), 0.01))
+		"hurt": return _wav(_lowpass(_mix(_blip(170.0, 70.0, 0.18, 0.55, "saw"), _noise_burst(0.12, 0.35, 0.1), 0.0), 0.15))
+		"tag": return _wav(_echo(_sparkle([1318.5, 1760.0, 2093.0, 2637.0], 0.045, 0.24), 0.09, 0.3, 3))
+		"miss": return _wav(_blip(520.0, 360.0, 0.08, 0.18, "triangle"))
+		"tagged": return _wav(_echo(_lowpass(_blip(900.0, 150.0, 0.45, 0.42, "saw"), 0.3), 0.12, 0.3, 2))
+		"respawn": return _wav(_echo(_blip(300.0, 900.0, 0.3, 0.28, "sine"), 0.1, 0.25, 2))
+		"pickup": return _wav(_echo(_chime([659.25, 987.77, 1318.5], 0.07, 0.3), 0.09, 0.3, 2))
+		"capture": return _wav(_echo(_chime([523.25, 659.25, 783.99, 1046.5], 0.09, 0.32), 0.12, 0.32, 3))
+		"zone_lost": return _wav(_echo(_chime([659.25, 523.25, 392.0], 0.1, 0.28), 0.12, 0.25, 2))
+		"objective": return _wav(_echo(_chime([587.33, 880.0, 1174.66], 0.08, 0.32), 0.1, 0.3, 2))
+		"beep": return _wav(_lowpass(_blip(880.0, 880.0, 0.14, 0.3, "square"), 0.4))
+		"go": return _wav(_echo(_lowpass(_blip(1320.0, 1320.0, 0.36, 0.32, "square"), 0.4), 0.12, 0.3, 2))
+		"win": return _wav(_echo(_chime([523.25, 659.25, 783.99, 1046.5, 1318.5], 0.13, 0.34), 0.15, 0.35, 3))
+		"lose": return _wav(_echo(_chime([392.0, 349.23, 311.13, 261.63], 0.18, 0.32), 0.15, 0.3, 3))
 		"music_menu": return _music_track(96.0, [[57, 60, 64], [53, 57, 60], [48, 52, 55], [55, 59, 62]], false)
 		"music_game": return _music_track(124.0, [[50, 53, 57], [46, 50, 53], [53, 57, 60], [48, 52, 55]], true)
 	return null
+
+
+# ---- richer building blocks
+func _lowpass(x: PackedFloat32Array, k: float) -> PackedFloat32Array:
+	var y := 0.0
+	var out := PackedFloat32Array()
+	out.resize(x.size())
+	for i in x.size():
+		y += (x[i] - y) * k
+		out[i] = y
+	return out
+
+
+## Feedback echo: adds `repeats` fading copies `delay` seconds apart.
+func _echo(x: PackedFloat32Array, delay: float, feedback: float, repeats: int) -> PackedFloat32Array:
+	var d := int(delay * RATE)
+	var out := PackedFloat32Array()
+	out.resize(x.size() + d * repeats)
+	for i in x.size():
+		out[i] = x[i]
+	var g := feedback
+	for r in range(1, repeats + 1):
+		var off := d * r
+		for i in x.size():
+			out[i + off] += x[i] * g
+		g *= feedback
+	return _lowpass(out, 0.6)
+
+
+## FM "laser": carrier sweeps f0->f1, modulated at ratio * carrier with index.
+func _fm(f0: float, f1: float, dur: float, vol: float, ratio: float, index: float) -> PackedFloat32Array:
+	var n := int(dur * RATE)
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var pc := 0.0
+	var pm := 0.0
+	for i in n:
+		var k := float(i) / n
+		var f := lerpf(f0, f1, pow(k, 0.6))
+		pm += f * ratio / RATE
+		pc += f / RATE
+		var env := minf(1.0, float(i) / (0.002 * RATE)) * pow(1.0 - k, 1.6)
+		out[i] = sin(TAU * pc + index * (1.0 - k) * sin(TAU * pm)) * env * vol
+	return out
+
+
+## Band-passed noise sweep (whoosh).
+func _sweep_noise(dur: float, vol: float, k0: float, k1: float) -> PackedFloat32Array:
+	var n := int(dur * RATE)
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var y := 0.0
+	var y2 := 0.0
+	for i in n:
+		var t := float(i) / n
+		var k := lerpf(k0, k1, t)
+		y += (randf_range(-1.0, 1.0) - y) * k
+		y2 += (y - y2) * k * 0.5
+		out[i] = (y - y2) * vol * 4.0 * sin(PI * t)
+	return out
+
+
+## Bell-like notes with a bright partial.
+func _chime(freqs: Array, note_dur: float, vol: float) -> PackedFloat32Array:
+	var out := PackedFloat32Array()
+	for idx in freqs.size():
+		var d := note_dur * (4.0 if idx == freqs.size() - 1 else 1.0)
+		var n := int(d * RATE)
+		var seg := PackedFloat32Array()
+		seg.resize(n)
+		var f: float = freqs[idx]
+		for i in n:
+			var t := float(i) / RATE
+			var env := minf(1.0, t / 0.003) * exp(-t * (3.0 if idx == freqs.size() - 1 else 9.0))
+			seg[i] = (sin(TAU * f * t) * 0.7 + sin(TAU * f * 2.01 * t) * 0.22 + sin(TAU * f * 3.0 * t) * 0.08) * env * vol
+		out.append_array(seg)
+	return out
+
+
+## Quick glittering arpeggio (tag-out).
+func _sparkle(freqs: Array, step: float, vol: float) -> PackedFloat32Array:
+	var out := PackedFloat32Array()
+	out.resize(int((step * freqs.size() + 0.25) * RATE))
+	for idx in freqs.size():
+		var start := int(idx * step * RATE)
+		var f: float = freqs[idx]
+		var n := int(0.22 * RATE)
+		for i in n:
+			if start + i >= out.size():
+				break
+			var t := float(i) / RATE
+			out[start + i] += sin(TAU * f * t) * exp(-t * 18.0) * vol
+	return _mix(out, _noise_burst(0.06, 0.25, 0.7), 0.0)
 
 
 func _osc(wave: String, ph: float) -> float:
@@ -254,6 +348,7 @@ func _music_track(bpm: float, chords: Array, energetic: bool) -> AudioStreamWAV:
 	var ph := [0.0, 0.0, 0.0, 0.0, 0.0]
 	var lp := 0.0
 	var hat_lp := 0.0
+	var pad_lp := 0.0
 	var seed_v := 12345
 	for i in n:
 		var t := float(i) / RATE
@@ -261,10 +356,15 @@ func _music_track(bpm: float, chords: Array, energetic: bool) -> AudioStreamWAV:
 		var ci := int(b / 4.0) % bars
 		var f: Array = freqs[ci]
 		var s := 0.0
-		# Pad (3 soft triangle voices)
+		# Pad: 3 voices, each a triangle + slightly detuned saw, low-passed,
+		# with "sidechain" pumping on every beat for a modern feel.
+		var pump := 0.55 + 0.45 * minf(1.0, (b - floorf(b)) * 3.0)
+		var pad := 0.0
 		for v in 3:
 			ph[v] += f[v] / RATE
-			s += _osc("triangle", ph[v]) * 0.055
+			pad += _osc("triangle", ph[v]) * 0.05 + _osc("saw", ph[v] * 1.004) * 0.018
+		pad_lp += (pad - pad_lp) * 0.12
+		s += pad_lp * pump
 		# Arpeggio on 16th notes
 		var step16 := int(b * 4.0)
 		var arp_f: float = f[step16 % 3] * 2.0
@@ -294,4 +394,8 @@ func _music_track(bpm: float, chords: Array, energetic: bool) -> AudioStreamWAV:
 			if (beat_i == 1 or beat_i == 3) and kt < 0.18:
 				s += white * 0.12 * (1.0 - kt / 0.18)
 		out[i] = s
+	# Light stereo-less "room": short echo folded back into the loop.
+	var d := int(beat * 0.75 * RATE)
+	for i in n:
+		out[i] += out[(i - d + n) % n] * 0.18
 	return _wav(out, true)

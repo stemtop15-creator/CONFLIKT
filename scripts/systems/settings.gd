@@ -13,7 +13,7 @@ const SHADOW_NAMES := ["OFF", "LOW", "MEDIUM", "HIGH"]
 const CAMERA_NAMES := ["FIRST PERSON", "THIRD PERSON"]
 const BASE_SENSITIVITY := 0.0022
 
-const ACTION_ORDER := ["move_forward", "move_back", "move_left", "move_right", "sprint", "jump", "crouch", "tag", "reload", "weapon_1", "weapon_2", "weapon_3", "toggle_camera", "pause"]
+const ACTION_ORDER := ["move_forward", "move_back", "move_left", "move_right", "sprint", "jump", "crouch", "tag", "reload", "weapon_1", "weapon_2", "weapon_3", "toggle_camera", "scoreboard", "pause"]
 const ACTION_LABELS := {
 	"move_forward": "Move Forward",
 	"move_back": "Move Back",
@@ -28,6 +28,7 @@ const ACTION_LABELS := {
 	"weapon_2": "Weapon 2: Scatter",
 	"weapon_3": "Weapon 3: Rail Lance",
 	"toggle_camera": "Toggle Camera (FPS/TPS)",
+	"scoreboard": "Scoreboard (hold)",
 	"pause": "Pause Menu",
 }
 const DEFAULT_BINDINGS := {
@@ -44,6 +45,7 @@ const DEFAULT_BINDINGS := {
 	"weapon_2": {"type": "key", "code": KEY_2},
 	"weapon_3": {"type": "key", "code": KEY_3},
 	"toggle_camera": {"type": "key", "code": KEY_V},
+	"scoreboard": {"type": "key", "code": KEY_TAB},
 	"pause": {"type": "key", "code": KEY_ESCAPE},
 }
 
@@ -66,7 +68,7 @@ func _defaults() -> Dictionary:
 		"audio": {"master": 0.8, "music": 0.55, "sfx": 0.8},
 		"controls": {"sensitivity": 1.0, "invert_y": false, "bindings": DEFAULT_BINDINGS.duplicate(true)},
 		"gameplay": {"camera": 1, "difficulty": 1, "team_size": 5, "show_names": true},
-		"last": {"mode": 0, "map": 0, "team": 0, "character": 0},
+		"last": {"mode": 0, "map": 0, "team": 0, "character": 0, "trim": 0},
 	}
 
 

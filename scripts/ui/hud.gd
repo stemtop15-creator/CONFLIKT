@@ -37,6 +37,11 @@ var _ammo_label: Label
 var _reload_bar: ProgressBar
 var _slots: Array = []
 var _damage_vignette: ColorRect
+var _buffs: Label
+var minimap: Minimap
+var scoreboard: PanelContainer
+var _sb_grid: GridContainer
+var _sb_timer := 0.0
 var _vignette_tween: Tween
 
 
@@ -77,6 +82,7 @@ func setup(p_match: Node) -> void:
 	_build_center()
 	_build_bottom()
 	_build_combat()
+	_build_minimap_and_scoreboard()
 	m.player.camera_mode_changed.connect(_on_cam_mode)
 	_on_cam_mode(m.player.cam_mode)
 
@@ -119,7 +125,7 @@ func _build_scoreboard() -> void:
 	else:
 		_blue_name.text = Game.TEAM_NAMES[0] + ("\nYOUR TEAM" if m.player.team == 0 else "")
 		_red_name.text = Game.TEAM_NAMES[1] + ("\nYOUR TEAM" if m.player.team == 1 else "")
-	_mode_line = UIKit.label("%s  •  %s" % [m.mode.title, Game.get_map().name], 16, UIKit.MUTED, true)
+	_mode_line = UIKit.label("%s  •  %s" % [m.mode.title, m.map_data().name], 16, UIKit.MUTED, true)
 	_mode_line.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	top.add_child(_mode_line)
 	_goal_line = UIKit.label(m.mode.goal_text(), 15, Color(0.8, 0.86, 0.95))
@@ -176,7 +182,7 @@ func _make_item(it: Dictionary) -> Dictionary:
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(l)
 	var bar := ProgressBar.new()
-	bar.custom_minimum_size = Vector2(120 if m.mode.mode_id == "objective_race" else 64, 8)
+	bar.custom_minimum_size = Vector2(300 if m.mode.mode_id == "training" else (120 if m.mode.mode_id == "objective_race" else 64), 8)
 	bar.show_percentage = false
 	bar.max_value = 1.0
 	bar.step = 0.0
@@ -293,6 +299,50 @@ func _build_bottom() -> void:
 	root.add_child(_cam_label)
 
 
+func _build_minimap_and_scoreboard() -> void:
+	minimap = Minimap.new()
+	minimap.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	minimap.position = Vector2(-254, -400)
+	root.add_child(minimap)
+	minimap.setup(m)
+	# Scoreboard (hidden until TAB)
+	scoreboard = UIKit.panel(Color(0.03, 0.04, 0.06, 0.92), 16, 26)
+	scoreboard.set_anchors_preset(Control.PRESET_CENTER)
+	scoreboard.position = Vector2(-470, -330)
+	scoreboard.custom_minimum_size = Vector2(940, 0)
+	scoreboard.visible = false
+	root.add_child(scoreboard)
+	var v := VBoxContainer.new()
+	scoreboard.add_child(v)
+	var t := UIKit.label("SCOREBOARD  •  %s  •  %s" % [m.mode.title, m.map_data().name], 22, Color.WHITE, true)
+	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(t)
+	_sb_grid = GridContainer.new()
+	_sb_grid.columns = 6
+	_sb_grid.add_theme_constant_override("h_separation", 30)
+	_sb_grid.add_theme_constant_override("v_separation", 4)
+	v.add_child(_sb_grid)
+
+
+func _refresh_scoreboard() -> void:
+	for c in _sb_grid.get_children():
+		c.queue_free()
+	for h in ["NAME", "TEAM", "POINTS", "TAGS", "TAGGED", "STATUS"]:
+		var hl := UIKit.label(h, 14, UIKit.MUTED, true)
+		if h == "NAME":
+			hl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_sb_grid.add_child(hl)
+	var list: Array = m.sorted_actors()
+	if not m.is_ffa():
+		list.sort_custom(func(a, b): return a.team < b.team or (a.team == b.team and a.score > b.score))
+	for a in list:
+		var me: bool = a == m.player
+		var col: Color = Color.WHITE if me else a.team_color.lightened(0.35)
+		var status := "OUT %.0fs" % a.respawn_left if a.is_out else ("SHIELD" if a.shield_time > 0.0 else "%d%%" % int(a.hp))
+		for cell in [a.display_name, "SOLO" if m.is_ffa() else Game.TEAM_SHORT[a.team], str(a.score), str(a.tags), str(a.times_tagged), status]:
+			_sb_grid.add_child(UIKit.label(cell, 18, col, me))
+
+
 func _controls_text() -> String:
 	var b: Dictionary = Settings.data.controls.bindings
 	return "[%s] Fire   [%s] Reload   [1-3] Weapon   [%s] Crouch   [%s] Sprint   [%s] Jump   [%s] Camera   [%s] Menu" % [
@@ -352,6 +402,13 @@ func _build_combat() -> void:
 		sl.custom_minimum_size = Vector2(94, 0)
 		slots.add_child(sl)
 		_slots.append(sl)
+	_buffs = UIKit.label("", 18, Color(1.0, 0.85, 0.35), true)
+	_buffs.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	_buffs.position = Vector2(28, -168)
+	_buffs.size = Vector2(400, 28)
+	_buffs.add_theme_constant_override("outline_size", 6)
+	_buffs.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.7))
+	root.add_child(_buffs)
 	# Red flash when hit
 	_damage_vignette = ColorRect.new()
 	_damage_vignette.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -369,7 +426,8 @@ func _process(delta: float) -> void:
 	if m == null or m.player == null:
 		return
 	var p: PlayerActor = m.player
-	_timer.text = UIKit.format_time(m.time_left) if m.state != "countdown" else UIKit.format_time(m.time_left)
+	var tt: String = m.mode.timer_text()
+	_timer.text = tt if tt != "" else UIKit.format_time(m.time_left)
 	_timer.add_theme_color_override("font_color", Color(1.0, 0.4, 0.35) if m.time_left < 30.0 and m.state == "playing" else Color.WHITE)
 	_blue_score.text = m.mode.score_text(0)
 	_red_score.text = m.mode.score_text(1)
@@ -392,6 +450,20 @@ func _process(delta: float) -> void:
 	_crosshair.locked = m.state == "playing" and not p.is_out and p.aimed_enemy() != null
 	# Energy & weapon
 	_hp_bar.value = p.hp
+	var buffs: Array = []
+	if p.speed_boost > 0.0:
+		buffs.append("SPEED %ds" % int(ceil(p.speed_boost)))
+	if p.armor > 0.0:
+		buffs.append("ARMOR %d" % int(ceil(p.armor)))
+	_buffs.text = "   ".join(buffs)
+	# Scoreboard while TAB is held
+	var want_sb: bool = Input.is_action_pressed("scoreboard") and m.state != "ended"
+	scoreboard.visible = want_sb
+	if want_sb:
+		_sb_timer -= delta
+		if _sb_timer <= 0.0:
+			_sb_timer = 0.25
+			_refresh_scoreboard()
 	_hp_label.text = str(int(ceil(p.hp)))
 	var hp_col := UIKit.ACCENT if p.hp > 50.0 else (Color(1.0, 0.8, 0.3) if p.hp > 25.0 else Color(1.0, 0.35, 0.3))
 	if _hp_bar.get_meta("col", Color.BLACK) != hp_col:
