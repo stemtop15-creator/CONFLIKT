@@ -121,6 +121,12 @@ func _spawn_actors() -> void:
 		a.look_yaw = get_spawn_yaw(a)
 		a.model.rotation.y = a.look_yaw
 	player.set_view_yaw(player.look_yaw)
+	# Ambient particles (dust, sand, leaves, embers) that follow the camera.
+	var amb := Effects.ambient(map.ambient_kind)
+	if int(Settings.data.graphics.quality) == 0:
+		amb.amount = int(amb.amount * 0.4)
+	player.pivot.add_child(amb)
+	amb.emitting = true
 
 
 func get_spawn_point(actor: Actor) -> Vector3:
@@ -223,12 +229,18 @@ func apply_damage(attacker: Actor, target: Actor, amount: float, at: Vector3) ->
 		return false
 	target.hp -= amount
 	target.regen_delay = Weapons.REGEN_DELAY
+	# Knockback: hits shove the target away from the attacker.
+	var push := target.global_position - attacker.global_position
+	push.y = 0.0
+	if push.length() > 0.01:
+		target.velocity += push.normalized() * amount * 0.09 + Vector3(0, amount * 0.02, 0)
 	target.on_damaged(attacker, amount)
 	if attacker == player:
 		Audio.play("hit", -4.0)
 		hud.on_player_hit(target, target.hp <= 0.0)
 	if target == player:
 		Audio.play("hurt", -3.0)
+		player.add_shake(0.12 + amount * 0.004)
 		hud.on_player_damaged(attacker)
 	if target.hp <= 0.0:
 		register_tag(attacker, target)

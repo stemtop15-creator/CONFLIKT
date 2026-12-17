@@ -18,6 +18,12 @@ const CROUCH_EYE_HEIGHT := 1.05
 const STAND_HEIGHT := 1.8
 const CROUCH_HEIGHT := 1.2
 const KILL_Y := -12.0
+const COYOTE_TIME := 0.12      # jump still allowed shortly after leaving a ledge
+const JUMP_BUFFER := 0.13      # jump pressed shortly before landing still counts
+const FALL_GRAVITY_MULT := 1.4 # falling is faster than rising (snappier jumps)
+const JUMP_CUT_MULT := 2.2     # releasing jump early gives a lower jump
+const PUSH_FORCE := 0.5        # how hard participants shove physics props
+const ALIVE_MASK := 1 | 2 | 4  # world, actors, props
 
 var match_node: Node = null
 var team := 0
@@ -58,6 +64,13 @@ var _capsule: CapsuleShape3D
 var _step_dist := 0.0
 var _prev_vy := 0.0
 var _prev_yaw := 0.0
+var _air_time := 0.0
+var _jump_buffer := 0.0
+var _jumped := false
+## Set by the player each frame (variable jump height). Bots keep it true.
+var jump_held := true
+## Speed of the last hard landing (used for camera shake).
+var last_land_speed := 0.0
 
 
 func setup_actor(p_match: Node, p_team: int, p_color: Color, p_variant: int, p_name: String) -> void:
@@ -67,7 +80,7 @@ func setup_actor(p_match: Node, p_team: int, p_color: Color, p_variant: int, p_n
 	variant = p_variant
 	display_name = p_name
 	collision_layer = 2
-	collision_mask = 1 | 2
+	collision_mask = ALIVE_MASK
 	floor_snap_length = 0.35
 	floor_max_angle = deg_to_rad(46.0)
 	floor_constant_speed = true
@@ -198,13 +211,29 @@ func _has_headroom() -> bool:
 # ---------------------------------------------------------------- movement
 func move_actor(dir: Vector3, sprint: bool, want_jump: bool, delta: float) -> void:
 	var floor_now := is_on_floor()
-	if not floor_now:
-		velocity.y -= GRAVITY * delta
-	elif want_jump and not frozen and not is_out:
+	if floor_now:
+		_air_time = 0.0
+		if velocity.y <= 0.0:
+			_jumped = false
+	else:
+		_air_time += delta
+		var g := GRAVITY
+		if velocity.y < 0.0:
+			g *= FALL_GRAVITY_MULT
+		elif _jumped and not jump_held:
+			g *= JUMP_CUT_MULT
+		velocity.y -= g * delta
+	if want_jump:
+		_jump_buffer = JUMP_BUFFER
+	_jump_buffer = maxf(0.0, _jump_buffer - delta)
+	var can_jump := (floor_now or (_air_time < COYOTE_TIME and not _jumped)) and not frozen and not is_out
+	if _jump_buffer > 0.0 and can_jump:
 		if crouching:
 			set_crouch(false)
 		if not crouching:
 			velocity.y = JUMP_VELOCITY
+			_jumped = true
+			_jump_buffer = 0.0
 			Audio.play_at("jump", global_position, -6.0 if not is_player else 0.0)
 	var target_speed := (RUN_SPEED if sprint and not crouching else WALK_SPEED) * speed_mult
 	if crouching:
@@ -219,8 +248,10 @@ func move_actor(dir: Vector3, sprint: bool, want_jump: bool, delta: float) -> vo
 	velocity.z = hv.z
 	_prev_vy = velocity.y
 	move_and_slide()
+	_push_props(target)
 	var landed := not floor_now and is_on_floor()
 	if landed and _prev_vy < -4.0:
+		last_land_speed = -_prev_vy
 		Audio.play_at("land", global_position, -4.0 if is_player else -10.0)
 	if is_on_floor() and hv.length() > 1.0:
 		_step_dist += hv.length() * delta
@@ -231,6 +262,31 @@ func move_actor(dir: Vector3, sprint: bool, want_jump: bool, delta: float) -> vo
 	if global_position.y < KILL_Y:
 		return_to_area()
 	_update_model(hv.length(), delta)
+
+
+## Walking into a physics prop shoves it.
+var _push_query: PhysicsShapeQueryParameters3D = null
+func _push_props(hv: Vector3) -> void:
+	if hv.length() < 0.5:
+		return
+	if _push_query == null:
+		_push_query = PhysicsShapeQueryParameters3D.new()
+		var sp := SphereShape3D.new()
+		sp.radius = 0.62
+		_push_query.shape = sp
+		_push_query.collision_mask = PhysicsProp.LAYER
+	_push_query.transform = Transform3D(Basis.IDENTITY, global_position + Vector3(0, 0.55, 0) + hv.normalized() * 0.2)
+	var hits := get_world_3d().direct_space_state.intersect_shape(_push_query, 6)
+	for h in hits:
+		var body = h.collider
+		if not (body is RigidBody3D):
+			continue
+		var to: Vector3 = body.global_position - global_position
+		to.y = 0.0
+		if to.normalized().dot(hv.normalized()) < 0.2:
+			continue
+		var push := to.normalized().lerp(hv.normalized(), 0.5).normalized() * minf(hv.length(), 8.0) * PUSH_FORCE
+		body.apply_central_impulse(push)
 
 
 func _update_model(hspeed: float, delta: float) -> void:
@@ -336,7 +392,7 @@ func fire_at(aim_point: Vector3, extra_spread := 0.0) -> bool:
 
 
 func _hitscan(from: Vector3, dir: Vector3, max_range: float, dmg: float, col: Color) -> void:
-	var q := PhysicsRayQueryParameters3D.create(from, from + dir * max_range, 1 | 2)
+	var q := PhysicsRayQueryParameters3D.create(from, from + dir * max_range, ALIVE_MASK)
 	q.exclude = [get_rid()]
 	var hit := get_world_3d().direct_space_state.intersect_ray(q)
 	var end: Vector3 = from + dir * max_range
@@ -344,6 +400,10 @@ func _hitscan(from: Vector3, dir: Vector3, max_range: float, dmg: float, col: Co
 		end = hit.position
 		if hit.collider is Actor:
 			match_node.apply_damage(self, hit.collider, dmg, end)
+		else:
+			if hit.collider is PhysicsProp:
+				hit.collider.hit(end, dir, dmg * 0.35)
+			Effects.impact_mark(match_node, end, hit.normal, col)
 		Effects.burst(match_node, end, col, 10, 3.0)
 	Effects.beam(match_node, from, end, col)
 
@@ -360,6 +420,7 @@ func on_tagged(by: Actor) -> void:
 	hp = 0.0
 	Effects.burst(match_node, get_chest_position(), team_color.lightened(0.3), 36, 6.0)
 	Effects.ring(match_node, global_position + Vector3(0, 0.1, 0), team_color, 2.5, 0.6)
+	Effects.debris(match_node, get_chest_position(), team_color, velocity + (global_position - by.global_position).normalized() * 3.0 if by else Vector3.ZERO)
 	model.visible = false
 	if name_label:
 		name_label.visible = false
@@ -381,7 +442,7 @@ func respawn() -> void:
 	if name_label:
 		name_label.visible = true
 	collision_layer = 2
-	collision_mask = 1 | 2
+	collision_mask = ALIVE_MASK
 	look_yaw = match_node.get_spawn_yaw(self) if match_node else 0.0
 	model.rotation.y = look_yaw
 	Effects.ring(match_node, global_position + Vector3(0, 0.1, 0), team_color, 2.0, 0.5)

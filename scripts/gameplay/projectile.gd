@@ -22,8 +22,10 @@ func setup(p_shooter: Actor, from: Vector3, dir: Vector3, speed: float, max_rang
 	var bm := BoxMesh.new()
 	bm.size = Vector3(0.07, 0.07, 0.55)
 	var m := StandardMaterial3D.new()
-	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	m.albedo_color = color.lightened(0.5)
+	m.albedo_color = Color.BLACK
+	m.emission_enabled = true
+	m.emission = color.lightened(0.45)
+	m.emission_energy_multiplier = 6.0
 	bm.material = m
 	mi.mesh = bm
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -40,7 +42,7 @@ func _physics_process(delta: float) -> void:
 		return
 	var from := global_position
 	var to := from + velocity * delta
-	var q := PhysicsRayQueryParameters3D.create(from, to, 1 | 2)
+	var q := PhysicsRayQueryParameters3D.create(from, to, 1 | 2 | 4)
 	q.exclude = _exclude
 	var hit := get_world_3d().direct_space_state.intersect_ray(q)
 	if hit.is_empty():
@@ -50,5 +52,9 @@ func _physics_process(delta: float) -> void:
 	var col = hit.collider
 	if col is Actor and shooter.match_node:
 		shooter.match_node.apply_damage(shooter, col, damage, hit.position)
+	else:
+		if col is PhysicsProp:
+			col.hit(hit.position, velocity, damage * 0.35)
+		Effects.impact_mark(parent, hit.position, hit.normal, color)
 	Effects.burst(parent, hit.position, color.lightened(0.3), 8, 2.5)
 	queue_free()

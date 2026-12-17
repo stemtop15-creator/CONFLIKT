@@ -26,6 +26,9 @@ var _view_weapon := -1
 var _bob := 0.0
 ## Tests can force the fire button without real input.
 var force_fire := false
+var trauma := 0.0      # camera shake amount 0..1
+var _land_dip := 0.0
+var _shake_t := 0.0
 
 
 func setup_player(p_match: Node, p_team: int, p_color: Color, p_variant: int) -> void:
@@ -170,6 +173,12 @@ func _try_fire() -> void:
 		model.rotation.y = yaw
 	if fire_at(aim_point()):
 		pitch = minf(pitch + 0.004 * (3.0 if weapon_index == 2 else 1.0), 1.4)
+		add_shake([0.07, 0.22, 0.32][weapon_index])
+
+
+## Camera shake (firing, hits, hard landings).
+func add_shake(amount: float) -> void:
+	trauma = clampf(trauma + amount, 0.0, 1.0)
 
 
 # ---------------------------------------------------------------- physics
@@ -191,7 +200,13 @@ func _physics_process(delta: float) -> void:
 			_try_fire()
 	elif is_out:
 		set_crouch(false)
+	jump_held = Input.is_action_pressed("jump")
 	move_actor(dir, _sprinting, jump, delta)
+	if last_land_speed > 0.0:
+		if last_land_speed > 7.0:
+			add_shake((last_land_speed - 6.0) / 14.0)
+		_land_dip = clampf(last_land_speed * 0.025, 0.0, 0.3)
+		last_land_speed = 0.0
 	_refresh_viewmodel()
 	# Body orientation
 	if cam_mode == 0:
@@ -206,14 +221,22 @@ func _process(delta: float) -> void:
 	if pivot == null:
 		return
 	_eye = lerpf(_eye, eye_height(), 1.0 - exp(-14.0 * delta))
-	var target := global_position + Vector3(0, _eye if cam_mode == 0 else TPS_HEIGHT - (EYE_HEIGHT - _eye), 0)
+	_land_dip = move_toward(_land_dip, 0.0, delta * 0.9)
+	var hspeed := Vector2(velocity.x, velocity.z).length()
+	var head_bob := sin(_bob * 2.0) * 0.022 * minf(hspeed, 7.0) / 7.0 if cam_mode == 0 and is_on_floor() else 0.0
+	var target := global_position + Vector3(0, (_eye if cam_mode == 0 else TPS_HEIGHT - (EYE_HEIGHT - _eye)) - _land_dip + head_bob, 0)
 	if not _pivot_ready:
 		pivot.global_position = target
 		_pivot_ready = true
 	else:
 		var k := 1.0 - exp(-(30.0 if cam_mode == 0 else 18.0) * delta)
 		pivot.global_position = pivot.global_position.lerp(target, k)
-	pivot.rotation = Vector3(pitch, yaw, 0.0)
+	# Camera shake: trauma² scaled smooth noise
+	trauma = maxf(0.0, trauma - delta * 1.6)
+	_shake_t += delta * 30.0
+	var sh := trauma * trauma
+	var shake := Vector3(sin(_shake_t * 1.1) * 0.035, sin(_shake_t * 0.9 + 1.7) * 0.035, sin(_shake_t * 1.3 + 3.1) * 0.05) * sh
+	pivot.rotation = Vector3(pitch + shake.x, yaw + shake.y, shake.z)
 	var want_fov := 80.0 if _sprinting and velocity.length() > 6.0 else 74.0
 	camera.fov = lerpf(camera.fov, want_fov, 1.0 - exp(-6.0 * delta))
 	if viewmodel:

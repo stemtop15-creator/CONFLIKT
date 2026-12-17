@@ -34,6 +34,11 @@ var _box_cache: Dictionary = {}
 var _built := false
 ## The main menu reuses the map builder for its 3D background without navigation.
 var bake_nav := true
+## Ambient particles for this map: "dust", "sand", "leaves", "embers".
+var ambient_kind := "dust"
+var _props: Array = []          # [kind, pos, color]
+var _solid_rects: Array = []    # xz footprints of colliders (for scattering)
+var _scatter: Array = []        # pending grass/pebble scatter requests
 
 
 func _ready() -> void:
@@ -46,11 +51,13 @@ func _ready() -> void:
 	static_body.collision_mask = 0
 	nav_region.add_child(static_body)
 	build()
+	_build_scatter()
 	_finalize_meshes()
 	if bake_nav:
 		_add_bounds()
 		_bake_navigation()
 	Settings.register_world(env, sun)
+	_spawn_props()
 	_built = true
 	map_ready.emit()
 
@@ -77,6 +84,8 @@ func setup_environment(o: Dictionary) -> void:
 	psm.sky_curve = o.get("sky_curve", 0.12)
 	psm.sun_angle_max = 30.0
 	psm.sky_energy_multiplier = o.get("sky_energy", 1.0)
+	psm.sky_cover = _cloud_texture()
+	psm.sky_cover_modulate = o.get("cloud_color", Color(1, 1, 1, 0.85))
 	sky.sky_material = psm
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
@@ -236,6 +245,9 @@ func deco(pos: Vector3, size: Vector3, m: Material, rot_y := 0.0, rot_x := 0.0, 
 
 
 func collider_box(xf: Transform3D, size: Vector3) -> void:
+	var aabb := xf * AABB(-size * 0.5, size)
+	if aabb.end.y > 0.05 and aabb.size.x < 200.0:
+		_solid_rects.append(Rect2(aabb.position.x, aabb.position.z, aabb.size.x, aabb.size.z).grow(0.3))
 	var cs := CollisionShape3D.new()
 	var shape := BoxShape3D.new()
 	shape.size = size
@@ -640,3 +652,123 @@ func all_spawn_points() -> Array:
 	out.append_array(spawns[1])
 	out.append_array(roam_points)
 	return out
+
+
+# ================================================================= sky clouds
+func _cloud_texture() -> NoiseTexture2D:
+	var n := FastNoiseLite.new()
+	n.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	n.frequency = 0.006
+	n.fractal_octaves = 5
+	n.seed = hash(map_title)
+	var t := NoiseTexture2D.new()
+	t.width = 1024
+	t.height = 512
+	t.seamless = true
+	t.noise = n
+	var g := Gradient.new()
+	g.offsets = PackedFloat32Array([0.0, 0.52, 0.72, 1.0])
+	g.colors = PackedColorArray([Color(0, 0, 0, 1), Color(0, 0, 0, 1), Color(0.75, 0.75, 0.75, 1), Color(1, 1, 1, 1)])
+	t.color_ramp = g
+	return t
+
+
+# ================================================================= ground detail
+## Requests swaying grass (or dry tufts) inside `area`, avoiding colliders and `avoid` rects.
+func scatter_grass(area: Rect2, count: int, base: Color, tip: Color, avoid: Array = [], blade_h := 0.4) -> void:
+	_scatter.append({"area": area, "count": count, "base": base, "tip": tip, "avoid": avoid, "h": blade_h})
+
+
+var _grass_shader: Shader = null
+func _build_scatter() -> void:
+	var quality: int = Settings.data.graphics.quality
+	var density: float = [0.35, 0.7, 1.0, 1.0][clampi(quality, 0, 3)]
+	if _grass_shader == null:
+		_grass_shader = load("res://assets/materials/grass.gdshader")
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(map_title) + 99
+	for req in _scatter:
+		var mesh := _tuft_mesh(req.h)
+		var mat := ShaderMaterial.new()
+		mat.shader = _grass_shader
+		mat.set_shader_parameter("base_color", req.base)
+		mat.set_shader_parameter("tip_color", req.tip)
+		mat.set_shader_parameter("height", req.h)
+		var xforms: Array = []
+		var area: Rect2 = req.area
+		var tries := 0
+		var want := int(req.count * density)
+		while xforms.size() < want and tries < want * 4:
+			tries += 1
+			var p := Vector2(rng.randf_range(area.position.x, area.end.x), rng.randf_range(area.position.y, area.end.y))
+			if not _free_spot(p, req.avoid):
+				continue
+			var sc := rng.randf_range(0.7, 1.35)
+			var b := Basis.from_euler(Vector3(0, rng.randf() * TAU, 0)).scaled(Vector3(sc, sc * rng.randf_range(0.8, 1.3), sc))
+			xforms.append(Transform3D(b, Vector3(p.x, 0.0, p.y)))
+		if xforms.is_empty():
+			continue
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = mesh
+		mm.instance_count = xforms.size()
+		for i in xforms.size():
+			mm.set_instance_transform(i, xforms[i])
+		var mmi := MultiMeshInstance3D.new()
+		mmi.multimesh = mm
+		mmi.material_override = mat
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mmi.visibility_range_end = 70.0
+		add_child(mmi)
+
+
+func _free_spot(p: Vector2, avoid: Array) -> bool:
+	for r in avoid:
+		if r.has_point(p):
+			return false
+	for r in _solid_rects:
+		if r.has_point(p):
+			return false
+	return true
+
+
+## Three crossed blades forming one low-poly tuft.
+func _tuft_mesh(h: float) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in 3:
+		var a := i * PI / 3.0
+		var d := Vector3(cos(a), 0, sin(a)) * 0.09
+		var lean := Vector3(sin(a * 3.0), 0, cos(a * 2.0)) * 0.05
+		var n := Vector3(-sin(a), 0.3, cos(a)).normalized()
+		st.set_normal(n)
+		st.add_vertex(-d)
+		st.set_normal(n)
+		st.add_vertex(d)
+		st.set_normal(n)
+		st.add_vertex(Vector3(0, h, 0) + lean)
+	return st.commit()
+
+
+# ================================================================= physics props
+func dynamic_prop(kind: String, pos: Vector3, color := Color(0.62, 0.45, 0.26)) -> void:
+	_props.append([kind, pos, color])
+
+
+func _spawn_props() -> void:
+	if not bake_nav:
+		return
+	var holder := Node3D.new()
+	holder.name = "Props"
+	add_child(holder)
+	for p in _props:
+		var prop := PhysicsProp.create(p[0], p[2])
+		holder.add_child(prop)
+		var lift := 0.5 if p[0] == "crate" else (0.48 if p[0] == "barrel" else 0.36)
+		prop.global_position = p[1] + Vector3(0, lift, 0)
+		prop.rotation.y = randf() * TAU
+
+
+func get_props() -> Array:
+	var holder := get_node_or_null("Props")
+	return holder.get_children() if holder else []

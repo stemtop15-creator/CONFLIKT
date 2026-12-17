@@ -98,7 +98,7 @@ func _graphics_tab() -> Control:
 	_row(v, "Graphics quality", _option(Settings.QUALITY_NAMES, g.quality, func(i: int) -> void: Settings.set_v("graphics", "quality", i)))
 	_row(v, "Shadow quality", _option(Settings.SHADOW_NAMES, g.shadows, func(i: int) -> void: Settings.set_v("graphics", "shadows", i)))
 	_row(v, "VSync", _check(g.vsync, func(on: bool) -> void: Settings.set_v("graphics", "vsync", on)))
-	v.add_child(UIKit.label("LOW quality lowers render scale and disables glow / ambient occlusion for weaker PCs.", 15, UIKit.MUTED))
+	v.add_child(UIKit.label("LOW: for weak PCs (lower resolution, less grass, no glow). ULTRA: global illumination and volumetric fog for strong GPUs.", 15, UIKit.MUTED))
 	return v.get_parent()
 
 

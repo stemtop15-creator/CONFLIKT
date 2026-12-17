@@ -27,6 +27,7 @@ func _ready() -> void:
 	await _test_main_menu()
 	await _test_navigation_all_maps()
 	await _test_player_and_tag()
+	await _test_physics()
 	var combos: Array = []
 	if quick:
 		combos = [[0, 0], [1, 1], [2, 2], [3, 3]]
@@ -331,7 +332,7 @@ func _test_player_and_tag() -> void:
 	await seconds(0.5)
 	var y0 := p.global_position.y
 	Input.action_press("jump")
-	await frames(2)
+	await frames(20)
 	Input.action_release("jump")
 	var max_y := y0
 	for i in 40:
@@ -356,6 +357,9 @@ func _test_player_and_tag() -> void:
 	p.set_camera_mode(1)
 	# Third-person camera never goes through walls: push the player against a wall
 	await frames(5)
+	# Remove loose physics props so none can drift into the line of fire.
+	for pr in g.map.get_props():
+		pr.queue_free()
 	# Freeze every bot so only the player acts during the weapon checks.
 	for a in g.actors:
 		if a != p:
@@ -379,6 +383,12 @@ func _test_player_and_tag() -> void:
 			a.hp = Weapons.MAX_HP
 			a.shield_time = 0.0
 	enemy.global_position = Vector3(0, 0.1, 22)
+	# Park every other participant far away from the line of fire.
+	var park := 0
+	for a in g.actors:
+		if a != p and a != enemy:
+			a.global_position = Vector3(40 + park * 2.0, 0.1, 40)
+			park += 1
 	await frames(10)
 	# Single shot with the blaster
 	p.select_weapon(0)
@@ -485,6 +495,118 @@ func _test_player_and_tag() -> void:
 	p.global_position = Vector3(0, -30, 0)
 	await frames(3)
 	check("Player who falls off the map is returned to the arena", p.global_position.y > -1.0)
+	g.queue_free()
+	await frames(5)
+
+
+func _test_physics() -> void:
+	print("\n# Physics and visuals")
+	var g := await _start_game(3, 0, 2, 120.0)
+	var p: PlayerActor = g.player
+	for a in g.actors:
+		if a != p:
+			a.set_physics_process(false)
+	await seconds(1.5)
+	var props: Array = g.map.get_props()
+	check("Map has physics props (%d)" % props.size(), props.size() >= 8)
+	var resting := props.all(func(pr): return pr.global_position.y > -0.2 and pr.global_position.y < 3.0)
+	check("Physics props rest on the ground", resting)
+	var grass: Array = g.map.find_children("*", "MultiMeshInstance3D", true, false)
+	check("Ground detail (grass) is generated", grass.size() > 0 and grass[0].multimesh.instance_count > 100)
+	var amb := p.pivot.find_children("*", "CPUParticles3D", true, false)
+	check("Ambient particles follow the camera", amb.size() > 0)
+	# Shots knock props
+	var ball: PhysicsProp = null
+	for pr in props:
+		if pr.kind == "ball":
+			ball = pr
+	if ball:
+		ball.global_position = p.global_position + Vector3(0, 0.4, -6)
+		ball.linear_velocity = Vector3.ZERO
+		await frames(30)
+		var b0 := ball.global_position
+		p.select_weapon(2)
+		await seconds(0.4)
+		p.fire_cooldown = 0.0
+		p.reload_left = 0.0
+		p.fire_at(ball.global_position)
+		await seconds(0.5)
+		check("A shot knocks a physics prop away (%.1f m)" % b0.distance_to(ball.global_position), b0.distance_to(ball.global_position) > 0.5)
+	# Walking pushes props
+	var crate: PhysicsProp = null
+	for pr in props:
+		if pr.kind == "crate":
+			crate = pr
+	if crate:
+		p.global_position = Vector3(0, 0.1, 30)
+		crate.global_position = Vector3(0, 0.5, 27.5)
+		crate.linear_velocity = Vector3.ZERO
+		crate.rotation = Vector3.ZERO
+		await frames(30)
+		var c0 := crate.global_position
+		p.yaw = 0.0
+		Input.action_press("move_forward")
+		await seconds(1.5)
+		Input.action_release("move_forward")
+		check("Walking into a crate pushes it (%.1f m)" % c0.distance_to(crate.global_position), c0.distance_to(crate.global_position) > 0.6)
+	# Coyote time: jump right after walking off a ledge
+	p.global_position = Vector3(0, 6.0, 30)
+	p.velocity = Vector3.ZERO
+	await frames(3)
+	p._air_time = 0.05
+	p._jumped = false
+	p.velocity.y = 0.0
+	var vy_before := p.velocity.y
+	p.move_actor(Vector3.ZERO, false, true, 1.0 / 60.0)
+	check("Coyote time: jump allowed just after leaving the ground", p._jumped and p.velocity.y > 3.0)
+	await seconds(1.5)
+	# Jump buffer: press shortly before landing
+	p.global_position = Vector3(0, 0.6, 30)
+	p.velocity = Vector3(0, -3.0, 0)
+	p._jumped = true
+	p._jump_buffer = 0.0
+	p.move_actor(Vector3.ZERO, false, true, 1.0 / 60.0)
+	var jumped_late := false
+	for i in 20:
+		await frames(1)
+		if p.velocity.y > 3.0:
+			jumped_late = true
+			break
+	check("Jump buffer: early press jumps on landing", jumped_late)
+	await seconds(1.0)
+	# Knockback and tag-out debris
+	var enemy: Actor = null
+	for a in g.actors:
+		if a.team != p.team:
+			enemy = a
+			break
+	enemy.set_physics_process(true)
+	enemy.shield_time = 0.0
+	enemy.hp = Weapons.MAX_HP
+	enemy.velocity = Vector3.ZERO
+	enemy.global_position = p.global_position + Vector3(0, 0, -5)
+	await frames(2)
+	g.apply_damage(p, enemy, 40.0, enemy.global_position)
+	check("Hits knock the target back", enemy.velocity.length() > 2.0)
+	var before := g.get_children().filter(func(c): return c is RigidBody3D).size()
+	g.apply_damage(p, enemy, 200.0, enemy.global_position)
+	await frames(1)
+	var after := g.get_children().filter(func(c): return c is RigidBody3D).size()
+	check("Tag-out spawns physical debris (%d shards)" % (after - before), after - before >= 6)
+	await seconds(3.5)
+	var left := g.get_children().filter(func(c): return c is RigidBody3D).size()
+	check("Debris is cleaned up", left <= before)
+	# Camera shake
+	p.trauma = 0.0
+	p.add_shake(0.5)
+	check("Camera shake is applied", p.trauma > 0.4)
+	# ULTRA quality applies without errors
+	var q0: int = Settings.data.graphics.quality
+	Settings.data.graphics.quality = 3
+	Settings.apply_all()
+	check("ULTRA quality can be selected", Settings.QUALITY_NAMES.size() == 4)
+	Settings.data.graphics.quality = q0
+	Settings.apply_all()
 	g.queue_free()
 	await frames(5)
 

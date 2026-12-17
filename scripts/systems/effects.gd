@@ -140,3 +140,134 @@ static func flash(parent: Node, pos: Vector3, color: Color) -> void:
 	t.tween_property(mi, "scale", Vector3.ONE * 2.2, 0.07)
 	t.tween_property(mat, "albedo_color:a", 0.0, 0.08)
 	t.chain().tween_callback(mi.queue_free)
+
+
+## Physical shards that fly apart when a participant is tagged out.
+static func debris(parent: Node, pos: Vector3, color: Color, base_vel := Vector3.ZERO, count := 9) -> void:
+	if parent == null or not parent.is_inside_tree():
+		return
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = color
+	mat.emission_enabled = true
+	mat.emission = color
+	mat.emission_energy_multiplier = 0.8
+	mat.roughness = 0.4
+	for i in count:
+		var rb := RigidBody3D.new()
+		rb.collision_layer = 0
+		rb.collision_mask = 1 | 4
+		rb.mass = 0.3
+		var s := randf_range(0.12, 0.24)
+		var mi := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(s, s * randf_range(0.5, 1.0), s)
+		bm.material = mat
+		mi.mesh = bm
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		rb.add_child(mi)
+		var cs := CollisionShape3D.new()
+		var sh := BoxShape3D.new()
+		sh.size = bm.size
+		cs.shape = sh
+		rb.add_child(cs)
+		parent.add_child(rb)
+		rb.global_position = pos + Vector3(randf_range(-0.25, 0.25), randf_range(-0.4, 0.4), randf_range(-0.25, 0.25))
+		var out := Vector3(randf_range(-1, 1), randf_range(0.6, 1.4), randf_range(-1, 1)).normalized()
+		rb.linear_velocity = base_vel * 0.5 + out * randf_range(3.0, 6.5)
+		rb.angular_velocity = Vector3(randf_range(-10, 10), randf_range(-10, 10), randf_range(-10, 10))
+		var t := rb.create_tween()
+		t.tween_interval(2.6)
+		t.tween_property(mi, "scale", Vector3.ZERO, 0.5)
+		t.tween_callback(rb.queue_free)
+
+
+static var _marks: Array = []
+
+## Scorch mark where a shot hits the world (a small pool, oldest removed first).
+static func impact_mark(parent: Node, pos: Vector3, normal: Vector3, color: Color) -> void:
+	if parent == null or not parent.is_inside_tree():
+		return
+	while _marks.size() >= 48:
+		var old = _marks.pop_front()
+		if is_instance_valid(old):
+			old.queue_free()
+	var mi := MeshInstance3D.new()
+	var qm := QuadMesh.new()
+	var s := randf_range(0.22, 0.32)
+	qm.size = Vector2(s, s)
+	var mat := StandardMaterial3D.new()
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.albedo_color = Color(0.05, 0.05, 0.06, 0.75)
+	mat.emission_enabled = true
+	mat.emission = color
+	mat.emission_energy_multiplier = 1.5
+	mat.roughness = 1.0
+	qm.material = mat
+	mi.mesh = qm
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(mi)
+	var n := normal.normalized() if normal.length() > 0.1 else Vector3.UP
+	var up := Vector3.UP if absf(n.dot(Vector3.UP)) < 0.95 else Vector3.FORWARD
+	# QuadMesh faces +Z: align +Z with the surface normal
+	mi.global_transform = Transform3D(Basis.looking_at(-n, up), pos + n * 0.015)
+	mi.rotate_object_local(Vector3.FORWARD, randf() * TAU)
+	_marks.append(mi)
+	var t := mi.create_tween()
+	t.tween_property(mat, "emission_energy_multiplier", 0.0, 0.6)
+	t.tween_interval(5.0)
+	t.tween_property(mat, "albedo_color:a", 0.0, 1.5)
+	t.tween_callback(mi.queue_free)
+
+
+## Ambient floating particles that follow the camera (dust, leaves, embers…).
+static func ambient(kind: String) -> CPUParticles3D:
+	var p := CPUParticles3D.new()
+	p.local_coords = false
+	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	p.emission_box_extents = Vector3(18, 6, 18)
+	p.amount = 160
+	p.lifetime = 7.0
+	p.preprocess = 7.0
+	p.gravity = Vector3.ZERO
+	p.spread = 180.0
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	var mesh := QuadMesh.new()
+	match kind:
+		"sand":
+			mesh.size = Vector2(0.05, 0.05)
+			mat.albedo_color = Color(1.0, 0.88, 0.65, 0.55)
+			p.direction = Vector3(1, 0.05, 0.3)
+			p.spread = 15.0
+			p.initial_velocity_min = 1.5
+			p.initial_velocity_max = 3.5
+			p.amount = 260
+		"leaves":
+			mesh.size = Vector2(0.12, 0.08)
+			mat.billboard_mode = BaseMaterial3D.BILLBOARD_DISABLED
+			mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+			mat.albedo_color = Color(0.55, 0.75, 0.3, 0.9)
+			p.gravity = Vector3(0.3, -0.35, 0.1)
+			p.initial_velocity_min = 0.2
+			p.initial_velocity_max = 0.6
+			p.angular_velocity_min = -90.0
+			p.angular_velocity_max = 90.0
+			p.amount = 90
+		"embers":
+			mesh.size = Vector2(0.04, 0.04)
+			mat.albedo_color = Color(1.0, 0.75, 0.45, 0.85)
+			p.gravity = Vector3(0, 0.15, 0)
+			p.initial_velocity_min = 0.1
+			p.initial_velocity_max = 0.4
+			p.amount = 140
+		_:
+			mesh.size = Vector2(0.035, 0.035)
+			mat.albedo_color = Color(1.0, 0.95, 0.85, 0.4)
+			p.initial_velocity_min = 0.05
+			p.initial_velocity_max = 0.3
+	mesh.material = mat
+	p.mesh = mesh
+	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return p

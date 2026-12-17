@@ -117,6 +117,18 @@ func build() -> void:
 		cylinder(p, 30.0, 26.0, mesa, false, 9, 24.0)
 	clouds(8, 80.0, 240.0)
 
+	# ---- ground detail, ambience and physics props
+	ambient_kind = "sand"
+	scatter_grass(Rect2(-59, -59, 118, 118), 1100, Color(0.45, 0.38, 0.2), Color(0.78, 0.66, 0.4), [
+		Rect2(-60, -6, 120, 12), Rect2(-6.5, -60, 13, 120), Rect2(-10, -43, 20, 18), Rect2(-10, 25, 20, 18),
+		Rect2(-15, -15, 30, 30), Rect2(42, -8, 14, 16), Rect2(-56, -8, 14, 16)], 0.3)
+	for p in [Vector3(-12, 0, -30), Vector3(12, 0, 30), Vector3(-11, 0, -31.2), Vector3(11, 0, 31.2), Vector3(16, 0, -6), Vector3(-16, 0, 6)]:
+		dynamic_prop("crate", p, Color(0.66, 0.48, 0.3))
+	for p in [Vector3(8, 0, 22), Vector3(-8, 0, -22), Vector3(30, 0, 4), Vector3(-30, 0, -4), Vector3(9, 0, -46), Vector3(-9, 0, 46)]:
+		dynamic_prop("barrel", p, Color(0.55, 0.36, 0.22))
+	dynamic_prop("ball", Vector3(3, 0, 12), Color(0.9, 0.3, 0.2))
+	dynamic_prop("ball", Vector3(-3, 0, -12), Color(0.2, 0.5, 0.9))
+
 	# ---- gameplay markers
 	spawn_area(0, Vector3(48, 0, 0), PI * 0.5)
 	spawn_area(1, Vector3(-48, 0, 0), -PI * 0.5)

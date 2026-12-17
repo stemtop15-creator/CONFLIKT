@@ -8,7 +8,7 @@ signal settings_changed
 
 const SAVE_PATH := "user://settings.json"
 const RESOLUTIONS := [Vector2i(1280, 720), Vector2i(1366, 768), Vector2i(1600, 900), Vector2i(1920, 1080), Vector2i(2560, 1440)]
-const QUALITY_NAMES := ["LOW", "MEDIUM", "HIGH"]
+const QUALITY_NAMES := ["LOW", "MEDIUM", "HIGH", "ULTRA"]
 const SHADOW_NAMES := ["OFF", "LOW", "MEDIUM", "HIGH"]
 const CAMERA_NAMES := ["FIRST PERSON", "THIRD PERSON"]
 const BASE_SENSITIVITY := 0.0022
@@ -116,7 +116,7 @@ func load_settings() -> void:
 				continue
 			data[section][key] = _coerce(defaults[section][key], parsed[section][key], key)
 	data.graphics.resolution = clampi(data.graphics.resolution, 0, RESOLUTIONS.size() - 1)
-	data.graphics.quality = clampi(data.graphics.quality, 0, 2)
+	data.graphics.quality = clampi(data.graphics.quality, 0, 3)
 	data.graphics.shadows = clampi(data.graphics.shadows, 0, 3)
 	data.gameplay.team_size = clampi(data.gameplay.team_size, 2, 10)
 	data.gameplay.difficulty = clampi(data.gameplay.difficulty, 0, 2)
@@ -237,9 +237,9 @@ func apply_graphics() -> void:
 	var g: Dictionary = data.graphics
 	var q: int = g.quality
 	var vp := get_tree().root
-	vp.msaa_3d = [Viewport.MSAA_DISABLED, Viewport.MSAA_2X, Viewport.MSAA_4X][q]
+	vp.msaa_3d = [Viewport.MSAA_DISABLED, Viewport.MSAA_2X, Viewport.MSAA_4X, Viewport.MSAA_4X][q]
 	vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA if q == 0 else Viewport.SCREEN_SPACE_AA_DISABLED
-	vp.scaling_3d_scale = [0.75, 1.0, 1.0][q]
+	vp.scaling_3d_scale = [0.75, 1.0, 1.0, 1.0][q]
 	if is_headless():
 		return
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED if g.vsync else DisplayServer.VSYNC_DISABLED)
@@ -283,8 +283,15 @@ func apply_world() -> void:
 	if _env != null:
 		_env.ssao_enabled = q >= 2
 		_env.glow_enabled = q >= 1
-		_env.ssil_enabled = false
-		_env.sdfgi_enabled = false
+		# ULTRA: real-time global illumination + volumetric fog (Forward+ renderer only).
+		var rd := RenderingServer.get_rendering_device() != null
+		_env.ssil_enabled = q >= 3 and rd
+		_env.sdfgi_enabled = q >= 3 and rd
+		_env.volumetric_fog_enabled = q >= 3 and rd
+		if _env.volumetric_fog_enabled:
+			_env.volumetric_fog_density = 0.006
+			_env.volumetric_fog_albedo = _env.fog_light_color
+			_env.volumetric_fog_length = 80.0
 	if _sun != null and is_instance_valid(_sun):
 		_sun.shadow_enabled = s > 0
 		_sun.directional_shadow_mode = [DirectionalLight3D.SHADOW_ORTHOGONAL, DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS, DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS, DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS][s]

@@ -153,6 +153,18 @@ func build() -> void:
 			tree(Vector3(cos(a) * (r - 30) + _rng.randf_range(-8, 8), 0, sin(a) * (r - 30) + _rng.randf_range(-8, 8)), _rng.randf_range(6, 9), 1)
 	clouds(14, 75.0, 230.0)
 
+	# ---- ground detail, ambience and physics props
+	ambient_kind = "leaves"
+	scatter_grass(Rect2(-59, -59, 118, 118), 5200, Color(0.2, 0.38, 0.15), Color(0.5, 0.75, 0.3), [
+		Rect2(-26, -18, 52, 36), Rect2(-3.5, 18, 7, 34), Rect2(-3.5, -52, 7, 34), Rect2(-8, 42, 16, 14), Rect2(-8, -56, 16, 14)], 0.36)
+	for p in [Vector3(-6, 0, 4), Vector3(6, 0, -4), Vector3(0, 0, 8), Vector3(0, 0, -8)]:
+		dynamic_prop("ball", p, [Color(0.95, 0.95, 0.95), Color(0.95, 0.6, 0.15), Color(0.2, 0.5, 0.95), Color(0.95, 0.3, 0.25)][int(absf(p.x + p.z * 2.0)) % 4])
+	for i in 6:
+		var a := i * TAU / 6.0
+		dynamic_prop("cone", Vector3(cos(a) * 21.0, 0, sin(a) * 13.5), Color(1.0, 0.5, 0.1))
+	for p in [Vector3(-24, 0, -34), Vector3(24, 0, 34), Vector3(-25.2, 0, -34.5), Vector3(25.2, 0, 34.5), Vector3(-44, 0, 6), Vector3(44, 0, -6)]:
+		dynamic_prop("crate", p)
+
 	# ---- gameplay markers
 	spawn_area(0, Vector3(0, 0, 48), 0.0)
 	spawn_area(1, Vector3(0, 0, -48), PI)
