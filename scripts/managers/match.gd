@@ -13,6 +13,8 @@ const MODE_SCRIPTS := [
 	preload("res://scripts/gameplay/modes/capture_point_mode.gd"),
 	preload("res://scripts/gameplay/modes/objective_race_mode.gd"),
 	preload("res://scripts/gameplay/modes/free_for_all_mode.gd"),
+	preload("res://scripts/gameplay/modes/ctf_mode.gd"),
+	preload("res://scripts/gameplay/modes/koth_mode.gd"),
 ]
 const HUD_SCRIPT := preload("res://scripts/ui/hud.gd")
 const PAUSE_SCRIPT := preload("res://scripts/ui/pause_menu.gd")
@@ -40,6 +42,7 @@ var pickups: Array = []
 var xp_result: Dictionary = {}
 var respawn_time := 3.0
 var achievements_new: Array = []
+var daily_new: Array = []
 var _streak := 0
 ## Current order for the player's bot teammates: {type, pos, until}
 var team_order: Dictionary = {}
@@ -47,8 +50,21 @@ var _order_marker: Node3D
 var _player_pickups := 0
 var allowed_weapons: Array = [0, 1, 2]
 var _last_beep := 4
+# announcer bookkeeping
+var _voice_prev_state := ""
+var _voice_prev_time := 9999.0
+var _voice_leader := -1
+var _voice_lead_cd := 0.0
+var _multi_count := 0
+var _multi_last := -99.0
+var _enemy_near_cd := 8.0
 ## Network component (only in online matches).
 var net: Node = null
+var recorder: MatchRecorder
+var replay: ReplayViewer
+var photo: PhotoMode
+var _killcam_timer := -1.0
+var _killcam_tagger: Actor = null
 
 
 func _ready() -> void:
@@ -101,6 +117,9 @@ func _finish_setup() -> void:
 	pause_menu.setup(self)
 	results = RESULTS_SCRIPT.new()
 	add_child(results)
+	recorder = MatchRecorder.new()
+	add_child(recorder)
+	recorder.setup(self)
 	for a in actors:
 		a.set_frozen(true)
 	if not Settings.is_headless():
@@ -132,6 +151,8 @@ func client_spawn(specs: Array, mine: int) -> void:
 			if show_names:
 				a.add_name_label()
 		a.model.set_trim(String(sp.get("trim", "standard")))
+		if typeof(sp.get("look")) == TYPE_DICTIONARY:
+			a.model.apply_look(sp.look)
 		add_child(a)
 		actors.append(a)
 		a.global_position = map.get_spawn_points(clampi(int(sp.team), 0, 1))[0]
@@ -191,6 +212,7 @@ func _spawn_actors() -> void:
 	var pcolor: Color = Game.FFA_COLORS[0] if ffa else Game.team_color(pteam)
 	player.setup_player(self, pteam, pcolor, Game.character)
 	player.model.set_trim(Game.active_trim_id())
+	player.model.apply_look(Game.look)
 	add_child(player)
 	actors.append(player)
 	# Online: one RemoteActor per connected client.
@@ -209,6 +231,8 @@ func _spawn_actors() -> void:
 			ra.peer_id = int(id)
 			ra.setup_actor(self, t, Game.FFA_COLORS[ci % Game.FFA_COLORS.size()] if ffa else Game.team_color(t), int(info.get("character", 0)), String(info.name))
 			ra.model.set_trim(Game.TRIMS[clampi(int(info.get("trim", 0)), 0, Game.TRIMS.size() - 1)].id)
+			if typeof(info.get("look")) == TYPE_DICTIONARY:
+				ra.model.apply_look(info.look)
 			if show_names:
 				ra.add_name_label()
 			add_child(ra)
@@ -235,6 +259,7 @@ func _spawn_actors() -> void:
 		var bot := BotActor.new()
 		bot.name = "Bot_%d" % i
 		bot.setup_bot(self, spec.team, spec.color, randi() % 4, names[i % names.size()], Game.difficulty)
+		bot.model.apply_look(CharacterModel.random_look())
 		if show_names:
 			bot.add_name_label()
 		add_child(bot)
@@ -352,12 +377,26 @@ func register_tag(tagger: Actor, target: Actor) -> void:
 ## Feed, sounds, HUD messages and achievements for a tag-out (host and clients).
 func tag_effects(tagger: Actor, target: Actor) -> void:
 	tag_event.emit(tagger, target)
+	if recorder:
+		recorder.add_tag(tagger, target)
 	hud.add_feed(tagger, target)
 	Audio.play_at("tag", target.get_chest_position(), -2.0)
 	if tagger == player:
 		Audio.play("tag")
 		hud.on_player_tagged_someone(target)
 		_streak += 1
+		var now := Time.get_ticks_msec() / 1000.0
+		if not Game.training:
+			_daily(DailyChallenges.add("tags"))
+			_daily(DailyChallenges.add("tags_w%d" % player.weapon_index))
+			if _streak == 3:
+				_daily(DailyChallenges.add("streak3"))
+		_multi_count = _multi_count + 1 if now - _multi_last < 4.0 else 1
+		_multi_last = now
+		if _multi_count == 2:
+			Audio.voice("double_tag")
+		elif _multi_count >= 3:
+			Audio.voice("triple_tag")
 		if not Game.training:
 			_achieve("first_tag")
 			if _streak >= 5:
@@ -366,6 +405,8 @@ func tag_effects(tagger: Actor, target: Actor) -> void:
 				_achieve("sharpshooter")
 	if target == player:
 		Audio.play("tagged")
+		Audio.voice("tagged")
+		_schedule_killcam(tagger)
 		hud.on_player_was_tagged(tagger)
 		_streak = 0
 
@@ -393,6 +434,8 @@ func apply_damage(attacker: Actor, target: Actor, amount: float, at: Vector3) ->
 	if push.length() > 0.01:
 		target.velocity += push.normalized() * amount * 0.09 + Vector3(0, amount * 0.02, 0)
 	target.on_damaged(attacker, amount)
+	if target.model:
+		target.model.flinch(minf(1.0, amount / 30.0))
 	if net:
 		net.feedback(attacker, "hit")
 		net.feedback(target, "hurt")
@@ -412,6 +455,155 @@ func apply_damage(attacker: Actor, target: Actor, amount: float, at: Vector3) ->
 func on_player_tag_attempt(_hit: bool) -> void:
 	if hud:
 		hud.on_player_missed()
+
+
+func _daily(done: Array) -> void:
+	for d in done:
+		daily_new.append(d)
+		if hud:
+			hud.achievement("%s  +%d XP" % [DailyChallenges.text(d.id), int(d.xp)], tr("DAILY CHALLENGE COMPLETE"), Color(0.4, 1.0, 0.6))
+		Audio.voice("challenge_done")
+
+
+# ================================================================= killcam / replay / photo
+func _schedule_killcam(tagger: Actor) -> void:
+	if Game.training or not bool(Settings.data.gameplay.get("killcam", true)) or recorder == null:
+		return
+	if respawn_time < 2.4 or tagger == null:
+		return
+	_killcam_tagger = tagger
+	_killcam_timer = 0.6
+
+
+func _update_killcam(delta: float) -> void:
+	if _killcam_timer < 0.0:
+		return
+	_killcam_timer -= delta
+	if _killcam_timer > 0.0:
+		return
+	_killcam_timer = -1.0
+	if state != "playing" or not player.is_out or replay or photo or not is_instance_valid(_killcam_tagger):
+		return
+	var window := player.respawn_left - 0.25
+	if window < 1.2:
+		return
+	var clip := 2.8
+	var end_t := recorder.t - 0.5
+	start_replay("killcam", end_t - clip, end_t + 0.3, recorder.index_of(_killcam_tagger), recorder.index_of(player), maxf(1.0, (clip + 0.3) / window))
+
+
+func start_replay(kind: String, from_t: float, to_t: float, focus := 0, victim := -1, spd := 1.0) -> ReplayViewer:
+	if replay:
+		replay.stop()
+	replay = ReplayViewer.new()
+	add_child(replay)
+	replay.finished.connect(func() -> void: replay = null)
+	replay.start(self, recorder, kind, from_t, to_t, focus, victim, spd)
+	return replay
+
+
+## Full replay from the results screen.
+func watch_replay() -> void:
+	if recorder == null or recorder.times.size() < 2:
+		return
+	if results:
+		results.visible = false
+	var r := start_replay("full", recorder.start_time(), recorder.end_time(), recorder.index_of(player), -1, 1.0)
+	r.finished.connect(func() -> void:
+		if results and is_instance_valid(results):
+			results.visible = true
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE)
+
+
+func open_photo_mode() -> void:
+	if photo:
+		return
+	if pause_menu.is_open():
+		pause_menu.close()
+	if replay:
+		replay.stop()
+	photo = PhotoMode.new()
+	add_child(photo)
+	player.input_enabled = false
+	photo.closed.connect(func() -> void:
+		photo = null
+		if state != "ended":
+			player.input_enabled = true
+		if not Settings.is_headless():
+			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED)
+	photo.open(self)
+
+
+## Announcer line that depends on the listener's team: {team: id, -1: id for everyone}.
+func voice_event(ids: Dictionary) -> void:
+	play_team_voice(ids)
+	if net and Net.is_host:
+		net.broadcast_voice(ids)
+
+
+func play_team_voice(ids: Dictionary) -> void:
+	if player == null or Game.training:
+		return
+	var id: String = ids.get(player.team, ids.get(-1, ""))
+	if id != "":
+		Audio.voice(id)
+
+
+## Announcer lines driven by the match state; runs on the host and on clients.
+func _process(delta: float) -> void:
+	if player and replay and replay.mode == "killcam" and not player.is_out:
+		replay.stop()
+	if player:
+		_update_killcam(delta)
+	if player == null or Game.training:
+		_voice_prev_state = state
+		return
+	if state == "playing" and _voice_prev_state == "countdown":
+		Audio.voice("fight", true)
+	if state == "ended" and _voice_prev_state != "ended" and _voice_prev_state != "":
+		var res := player_result
+		if res == "":
+			if is_ffa():
+				res = "draw" if winner_actor == null else ("win" if winner_actor == player else "loss")
+			else:
+				res = "draw" if winner_team < 0 else ("win" if winner_team == player.team else "loss")
+		Audio.voice({"win": "victory", "loss": "defeat"}.get(res, "draw"), true)
+	_voice_prev_state = state
+	if state != "playing":
+		return
+	if _voice_prev_time > 60.0 and time_left <= 60.0 and mode.duration > 90.0:
+		Audio.voice("one_minute")
+	elif _voice_prev_time > 10.0 and time_left <= 10.0:
+		Audio.voice("ten_seconds")
+	_voice_prev_time = time_left
+	# Lead changes (team modes)
+	_voice_lead_cd -= delta
+	if not is_ffa() and elapsed > 15.0:
+		var leader := -1
+		if team_scores[0] > team_scores[1]:
+			leader = 0
+		elif team_scores[1] > team_scores[0]:
+			leader = 1
+		if leader >= 0 and leader != _voice_leader:
+			if _voice_leader >= 0 and _voice_lead_cd <= 0.0:
+				Audio.voice("lead_taken" if leader == player.team else "lead_lost")
+				_voice_lead_cd = 20.0
+			_voice_leader = leader
+		elif _voice_leader < 0:
+			_voice_leader = leader
+	# Enemy close by and visible
+	_enemy_near_cd -= delta
+	if _enemy_near_cd <= 0.0 and not player.is_out:
+		_enemy_near_cd = 0.5
+		var fwd := -player.global_transform.basis.z
+		for a in actors:
+			if a == player or a.is_out or not player.is_enemy(a):
+				continue
+			var d: Vector3 = a.global_position - player.global_position
+			if d.length() < 9.0 and fwd.dot(d.normalized()) < -0.2:
+				Audio.voice("enemy_near")
+				_enemy_near_cd = 30.0
+				break
 
 
 func announce(text: String, color := Color.WHITE) -> void:
@@ -496,6 +688,7 @@ func give_order(type: String) -> void:
 	_update_order_marker()
 	var names := {"attack": "ATTACK THE MARKED POINT", "defend": "DEFEND MY POSITION", "follow": "FOLLOW ME"}
 	hud.announce(tr("ORDER: ") + tr(names[type]), UIKit.ACCENT)
+	Audio.voice("order_" + type, true)
 	Audio.play("beep", -4.0)
 	for a in actors:
 		if a is BotActor and a.team == player.team:
@@ -538,6 +731,7 @@ func _achieve(id: String) -> void:
 		achievements_new.append(id)
 		if hud:
 			hud.achievement(Game.achievement_name(id))
+		Audio.voice("achievement")
 
 
 func _on_pickup(who: Actor, pk: Pickup) -> void:
@@ -601,6 +795,13 @@ func _end_match() -> void:
 			"score": player.score, "tags": player.tags, "duration": elapsed,
 		})
 		xp_result = Stats.add_xp(match_xp())
+		_daily(DailyChallenges.add("matches"))
+		if player_result == "win":
+			_daily(DailyChallenges.add("wins"))
+		_daily(DailyChallenges.add("captures", player.captures))
+		_daily(DailyChallenges.add("pickups", _player_pickups))
+		_daily(DailyChallenges.add("mode_" + mode.mode_id))
+		_daily(DailyChallenges.add("map_" + map_data().id))
 	xp_result["xp_before"] = xp_before
 	for id in Stats.evaluate_match({
 		"result": player_result, "mode_id": mode.mode_id, "times_tagged": player.times_tagged, "tags": player.tags,

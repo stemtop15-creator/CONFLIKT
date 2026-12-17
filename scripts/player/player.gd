@@ -346,3 +346,7 @@ func _process(delta: float) -> void:
 func on_respawned() -> void:
 	yaw = look_yaw
 	_pivot_ready = false
+
+
+func aim_pitch_for_model() -> float:
+	return clampf(pitch, -1.0, 1.0)

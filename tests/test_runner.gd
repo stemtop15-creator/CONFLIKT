@@ -32,12 +32,14 @@ func _ready() -> void:
 	await _test_bonuses_minimap_scoreboard()
 	await _test_training()
 	await _test_new_features()
+	await _test_voice_replay_photo()
+	await _test_daily_and_look()
 	var combos: Array = []
 	if quick:
-		combos = [[0, 0], [1, 1], [2, 2], [3, 3]]
+		combos = [[0, 0], [1, 1], [2, 2], [3, 3], [4, 4], [4, 5]]
 	else:
-		for map_i in 4:
-			for mode_i in 4:
+		for map_i in Game.MAPS.size():
+			for mode_i in Game.MODES.size():
 				combos.append([map_i, mode_i])
 	for c in combos:
 		await _test_match(c[0], c[1])
@@ -837,6 +839,139 @@ func _test_new_features() -> void:
 	Stats.save_stats()
 
 
+func _test_voice_replay_photo() -> void:
+	print("\n# Announcer, killcam, match replay, photo mode, new map and modes")
+	var missing: Array = []
+	for lang in ["en", "ru"]:
+		for f in ["fight", "victory", "defeat", "draw", "zone_captured", "zone_lost", "flag_taken", "our_flag_taken", "flag_captured",
+				"enemy_scored", "flag_returned", "hill_moved", "hill_ours", "one_minute", "ten_seconds", "double_tag", "triple_tag",
+				"tagged", "achievement", "level_up", "order_attack", "order_defend", "order_follow", "lead_taken", "lead_lost",
+				"challenge_done", "core_collected", "enemy_near"]:
+			if not ResourceLoader.exists("res://assets/audio/voice/%s/%s.wav" % [lang, f]):
+				missing.append(lang + "/" + f)
+	check("Announcer voice lines exist (EN + RU)", missing.is_empty(), str(missing))
+	Audio.voice_log.clear()
+	Audio._voice_last.clear()
+	var g := await _start_game(4, 5, 3, 90.0)
+	check("Harbor map loads with navigation", g.map.map_title == "HARBOR" and NavigationServer3D.map_get_iteration_id(g.get_world_3d().navigation_map) > 0)
+	check("Announcer says FIGHT at the start", "fight" in Audio.voice_log, str(Audio.voice_log))
+	check("King of the Hill: hill placed", g.mode.hill != null and g.mode.zones.size() == 1)
+	await seconds(2.0)
+	check("Match is being recorded (%d frames)" % g.recorder.times.size(), g.recorder.times.size() >= 30)
+	# Killcam: player gets tagged by an enemy
+	var p: PlayerActor = g.player
+	var enemy: Actor = null
+	for a in g.actors:
+		if a.team != p.team and not a.is_out:
+			enemy = a
+	p.shield_time = 0.0
+	g.apply_damage(enemy, p, 500.0, p.global_position)
+	await seconds(1.0)
+	check("Killcam starts after being tagged", g.replay != null and g.replay.mode == "killcam" and g.replay.is_active())
+	check("Killcam hides the real actors", not enemy.visible)
+	await seconds(3.0)
+	check("Killcam ends on respawn and restores actors", g.replay == null and enemy.visible and not p.is_out)
+	check("Camera returns to the player", g.get_viewport().get_camera_3d() == p.camera)
+	# Photo mode
+	g.open_photo_mode()
+	await frames(3)
+	check("Photo mode pauses the match and hides the HUD", get_tree().paused and not g.hud.visible and g.photo != null)
+	var path: String = await g.photo.take_shot()
+	check("Photo mode saves a screenshot", FileAccess.file_exists(path), path)
+	DirAccess.remove_absolute(path)
+	g.photo.close()
+	await frames(3)
+	check("Photo mode closes and resumes", not get_tree().paused and g.hud.visible and g.photo == null)
+	g.queue_free()
+	await frames(5)
+	# Full replay after a short CTF match
+	g = await _start_game(4, 4, 3, 12.0)
+	while g.state != "ended":
+		await frames(10)
+	await seconds(3.0)
+	check("CTF: two flags on their bases", g.mode.flags.size() == 2)
+	check("Results offer WATCH REPLAY", g.results.buttons.has("replay"))
+	g.watch_replay()
+	await frames(10)
+	var r: ReplayViewer = g.replay
+	check("Full replay starts and hides the results", r != null and r.mode == "full" and not g.results.visible)
+	var t_before := r.t
+	await seconds(1.0)
+	check("Replay time advances", r.t > t_before)
+	var ghosts_visible := 0
+	for gh in r._ghosts:
+		if gh.visible:
+			ghosts_visible += 1
+	check("Replay shows the participants (%d)" % ghosts_visible, ghosts_visible >= 4)
+	r.stop()
+	await frames(3)
+	check("Closing the replay brings the results back", g.replay == null and g.results.visible)
+	g.queue_free()
+	await frames(5)
+
+
+func _test_daily_and_look() -> void:
+	print("\n# Daily challenges, appearance editor, character models")
+	var stats_backup: Dictionary = Stats.data.duplicate(true)
+	Stats.data.erase("daily")
+	Stats.data["daily"] = {}
+	var list := DailyChallenges.current()
+	check("Three daily challenges for today", list.size() == 3 and String(Stats.data.daily.date) == DailyChallenges.today())
+	var first: Dictionary = DailyChallenges.def(String(list[0].id))
+	var xp_before := int(Stats.data.xp)
+	var done := DailyChallenges.add(String(first.kind), int(first.target))
+	check("Completing a challenge gives XP (+%d)" % int(first.xp), done.size() == 1 and int(Stats.data.xp) == xp_before + int(first.xp))
+	check("Completed challenge is not counted twice", DailyChallenges.add(String(first.kind), 5).is_empty())
+	check("Challenge texts are filled in", DailyChallenges.text(String(list[1].id)).find("%") < 0)
+	Stats.data = stats_backup
+	Stats.save_stats()
+	# Appearance editor
+	var look_backup: Dictionary = Game.look.duplicate()
+	var cm := CharacterModel.new()
+	add_child(cm)
+	cm.build(0, Game.team_color(0))
+	var meshes := cm.find_children("*", "MeshInstance3D", true, false).size()
+	check("Character parts are merged into few meshes (%d)" % meshes, meshes <= 16)
+	var before_aabb := _model_height(cm)
+	cm.apply_look({"head": 6, "suit": 2, "visor": 3, "emblem": 1, "skin": 5})
+	check("Look is applied (beanie, olive suit, emblem)", int(cm.look.head) == 6 and int(cm.look.suit) == 2)
+	cm.apply_look({"head": 2})
+	check("Full helmet changes the silhouette", absf(_model_height(cm) - before_aabb) > 0.001)
+	cm.move_local = Vector2(1, 0)
+	cm.move_speed = 4.0
+	for i in 30:
+		await frames(1)
+	check("Strafing turns the hips", absf(cm.hips.rotation.y) > 0.2)
+	cm.flinch(1.0)
+	await frames(2)
+	check("Hit flinch moves the torso", cm.torso.rotation.x > 0.05)
+	cm.queue_free()
+	Game.look = {"head": 5, "suit": 4, "visor": 2, "emblem": 3, "skin": 1}
+	Game.save_selection()
+	Settings.load_settings()
+	Game._load_from_settings()
+	check("Look is saved and loaded", int(Game.look.head) == 5 and int(Game.look.emblem) == 3)
+	var menu: Node = load(Game.MENU_SCENE).instantiate()
+	add_child(menu)
+	await frames(5)
+	menu.show_section("CUSTOMIZE LOOK")
+	await frames(5)
+	check("CUSTOMIZE LOOK menu opens", menu.current_section == "CUSTOMIZE LOOK" and menu.current_panel != null)
+	check("Menu shows daily challenges on the home screen", menu._daily_panel != null)
+	menu.queue_free()
+	await frames(3)
+	Game.look = look_backup
+	Game.save_selection()
+
+
+func _model_height(n: Node3D) -> float:
+	var top := -INF
+	for mi in n.find_children("*", "MeshInstance3D", true, false):
+		var ab: AABB = (mi as MeshInstance3D).global_transform * (mi as MeshInstance3D).get_aabb()
+		top = maxf(top, ab.end.y)
+	return top
+
+
 func _start_game(map_i: int, mode_i: int, team_size := 3, duration := 60.0) -> Node:
 	var g := _setup_game(map_i, mode_i, team_size, duration)
 	await frames(2)
@@ -915,11 +1050,15 @@ func _test_match(map_i: int, mode_i: int) -> void:
 			for a in g.actors:
 				sum += a.score
 			check("[%s] individual scores equal tags (FFA)" % label, sum == total_tags)
+		"ctf":
+			check("[%s] flags get taken (%d, captures %s)" % [label, g.mode.taken_count, str(g.team_scores)], g.mode.taken_count > 0)
+		"koth":
+			check("[%s] the hill is held and scores (%s)" % [label, str(g.team_scores)], g.team_scores[0] + g.team_scores[1] > 0)
 	check("[%s] match ends (timer or score)" % label, g.state == "ended", "state=" + g.state)
 	check("[%s] timer counted down" % label, g.time_left < duration)
 	check("[%s] statistics recorded" % label, int(Stats.data.matches) == matches_before + 1)
 	await seconds(3.0)
-	check("[%s] results screen shown" % label, g.results.shown and g.results.buttons.size() == 3)
+	check("[%s] results screen shown" % label, g.results.shown and g.results.buttons.size() >= 3)
 	print("    (simulated %.0f s of play in %.1f s real time)" % [g.elapsed, (Time.get_ticks_msec() - t0) / 1000.0])
 	g.queue_free()
 	await frames(5)

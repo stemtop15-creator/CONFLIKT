@@ -32,6 +32,7 @@ func _defaults() -> Dictionary:
 		"total_captures": 0,
 		"total_pickups": 0,
 		"modes_won": {},
+		"daily": {},
 	}
 
 
@@ -61,11 +62,12 @@ func evaluate_match(ctx: Dictionary) -> Array:
 		"flawless": won and int(ctx.get("times_tagged", 1)) == 0 and int(ctx.get("tags", 0)) >= 3,
 		"win_hard": won and int(ctx.get("difficulty", 0)) == 2,
 		"all_modes": data.modes_won.size() >= 4,
-		"all_maps": data.maps.size() >= 4,
+		"all_maps": data.maps.size() >= Game.MAPS.size(),
 		"capturer": int(data.total_captures) >= 10,
 		"collector": int(data.total_pickups) >= 25,
 		"storm": won and ctx.get("weather", "") == "rain",
 		"marathon": int(data.matches) >= 10,
+		"king": won and ctx.get("mode_id", "") == "koth",
 		"level5": level() >= 5,
 		"level10": level() >= 10,
 		"trainee": bool(data.training_done),

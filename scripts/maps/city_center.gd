@@ -135,7 +135,7 @@ func build() -> void:
 		var p := Vector3(cos(a) * r, 0, sin(a) * r)
 		deco(p + Vector3(0, size.y * 0.5, 0), size, far_m[i % 3], a)
 		for f in int(size.y / 8.0):
-			deco(p + Vector3(0, 4.0 + f * 8.0, 0), size + Vector3(0.1, -7.2, 0.1), far_lit, a)
+			deco(p + Vector3(0, 4.0 + f * 8.0, 0), Vector3(size.x + 0.1, 0.9, size.z + 0.1), far_lit, a)
 	# Perimeter: low walls with hedges
 	for s: float in [-1.0, 1.0]:
 		block(Vector3(0, 0, 59.6 * s), Vector3(120, 1.2, 0.8), curb)

@@ -65,7 +65,7 @@ func _client_ready() -> void:
 		if peer == id:
 			mine = a.net_idx
 		specs.append({"idx": a.net_idx, "team": a.team, "color": a.team_color, "variant": a.variant,
-			"name": a.display_name, "bot": a is BotActor, "trim": a.model.trim})
+			"name": a.display_name, "bot": a is BotActor, "trim": a.model.trim, "look": a.model.look})
 	_spawn_list.rpc_id(id, specs, mine)
 
 
@@ -145,6 +145,15 @@ func broadcast_tag(tagger: Actor, target: Actor) -> void:
 
 func broadcast_announce(text: String, color: Color) -> void:
 	_event_announce.rpc(text, color)
+
+
+func broadcast_voice(ids: Dictionary) -> void:
+	_event_voice.rpc(ids)
+
+
+@rpc("authority", "reliable")
+func _event_voice(ids: Dictionary) -> void:
+	m.play_team_voice(ids)
 
 
 func broadcast_end() -> void:

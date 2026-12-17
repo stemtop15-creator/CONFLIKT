@@ -14,6 +14,25 @@ const VARIANTS := [
 
 const SMOOTH := 14.0
 
+## Appearance editor options (CHARACTER → CUSTOMIZE LOOK).
+const HEADGEAR := ["CLASS DEFAULT", "SPORT CAP", "HEADBAND", "FULL HELMET", "GOGGLES", "SHORT HAIR", "MOHAWK", "BEANIE"]
+const SUITS := [
+	{"name": "CHARCOAL", "dark": Color(0.11, 0.12, 0.15), "pants": Color(-1, 0, 0)},
+	{"name": "ARCTIC", "dark": Color(0.78, 0.8, 0.84), "pants": Color(0.66, 0.68, 0.72)},
+	{"name": "OLIVE", "dark": Color(0.2, 0.24, 0.14), "pants": Color(0.3, 0.33, 0.2)},
+	{"name": "NAVY", "dark": Color(0.07, 0.09, 0.2), "pants": Color(0.12, 0.15, 0.3)},
+	{"name": "SAND", "dark": Color(0.45, 0.38, 0.26), "pants": Color(0.62, 0.55, 0.4)},
+	{"name": "GRAPHITE", "dark": Color(0.3, 0.31, 0.33), "pants": Color(0.2, 0.2, 0.22)},
+]
+const VISORS := [
+	{"name": "TEAM", "color": Color(-1, 0, 0)}, {"name": "CYAN", "color": Color(0.2, 0.95, 1.0)},
+	{"name": "LIME", "color": Color(0.55, 1.0, 0.3)}, {"name": "AMBER", "color": Color(1.0, 0.7, 0.2)},
+	{"name": "MAGENTA", "color": Color(1.0, 0.3, 0.85)}, {"name": "WHITE", "color": Color(0.95, 0.95, 1.0)},
+]
+const EMBLEMS := ["NONE", "STAR", "BOLT", "RING", "CHEVRON", "DIAMOND", "CROSS"]
+const SKINS := [Color(-1, 0, 0), Color(0.96, 0.82, 0.7), Color(0.87, 0.68, 0.53), Color(0.72, 0.53, 0.4), Color(0.55, 0.38, 0.27), Color(0.36, 0.25, 0.18)]
+const SKIN_NAMES := ["CLASS DEFAULT", "LIGHT", "FAIR", "TAN", "BROWN", "DARK"]
+
 var variant := 0
 var team_color := Color(0.2, 0.5, 1.0)
 
@@ -55,72 +74,150 @@ var _first_person := false
 var _hips_base := 0.95
 var _crouch_amt := 0.0
 
+## Customisation: {head, suit, visor, emblem, skin} (indices into the lists above).
+var look: Dictionary = {}
+## Animation inputs added for smoother motion.
+var move_local := Vector2.ZERO   # x = strafe (right +), y = forward (+)
+var aim_pitch := 0.0             # radians, + = looking up
+var _flinch := 0.0
+var _sway_t := 0.0
+
+
+## Random look for bots (variety on the field).
+static func random_look() -> Dictionary:
+	return {"head": randi_range(-1, HEADGEAR.size() - 2), "suit": randi() % SUITS.size(), "visor": randi() % VISORS.size(),
+		"emblem": randi() % EMBLEMS.size(), "skin": randi() % SKINS.size()}
+
+
+static func default_look() -> Dictionary:
+	return {"head": -1, "suit": 0, "visor": 0, "emblem": 0, "skin": 0}
+
+
+func apply_look(l: Dictionary) -> void:
+	look = default_look()
+	for k in l.keys():
+		look[k] = int(l[k])
+	if hips != null:
+		build(variant, team_color)
+
+
+func flinch(amount := 1.0) -> void:
+	_flinch = clampf(_flinch + amount, 0.0, 1.2)
+
 
 func build(p_variant: int, p_color: Color) -> void:
 	for c in get_children():
+		remove_child(c)
 		c.queue_free()
 	_meshes.clear()
 	_team_mats.clear()
 	_accent_mats.clear()
+	if look.is_empty():
+		look = default_look()
 	variant = clampi(p_variant, 0, VARIANTS.size() - 1)
 	team_color = p_color
 	var v: Dictionary = VARIANTS[variant]
 	var w: float = v.build
-	var m_team := _mat(team_color, 0.5, 0.05, true)
-	var m_dark := _mat(Color(0.11, 0.12, 0.15), 0.7)
-	var m_pants := _mat(v.pants, 0.85)
-	var m_skin := _mat(v.skin, 0.75)
-	var m_shoe := _mat(Color(0.93, 0.94, 0.96), 0.6)
+	var suit: Dictionary = SUITS[clampi(int(look.get("suit", 0)), 0, SUITS.size() - 1)]
+	var skin_i := clampi(int(look.get("skin", 0)), 0, SKINS.size() - 1)
+	var skin_c: Color = v.skin if skin_i == 0 else SKINS[skin_i]
+	var pants_c: Color = v.pants if (suit.pants as Color).r < 0.0 else suit.pants
+	var m_team := _mat(team_color, 0.45, 0.08, true)
+	var m_dark := _mat(suit.dark, 0.65)
+	var m_pants := _mat(pants_c, 0.85)
+	var m_skin := _mat(skin_c, 0.72)
+	var m_shoe := _mat(Color(0.93, 0.94, 0.96), 0.55)
 	var m_sole := _mat(Color(0.08, 0.08, 0.09), 0.9)
+	var m_glove := _mat(suit.dark.darkened(0.25), 0.6)
 	var m_accent := _accent_mat()
 	var m_eye := _mat(Color(0.05, 0.05, 0.07), 0.3)
+	var m_white := _mat(Color(0.95, 0.95, 0.97), 0.4)
 
 	# ---- hips / pelvis
 	hips = _pivot(self, Vector3(0, _hips_base, 0))
 	_box(hips, Vector3(0, -0.03, 0), Vector3(0.34 * w, 0.2, 0.22), m_pants)
-	_box(hips, Vector3(0, 0.06, 0), Vector3(0.36 * w, 0.06, 0.24), m_dark)  # belt
-	# ---- torso
+	_box(hips, Vector3(0, 0.06, 0), Vector3(0.37 * w, 0.06, 0.245), m_dark)       # belt
+	_box(hips, Vector3(0, 0.06, -0.125), Vector3(0.07, 0.045, 0.012), m_accent)  # buckle light
+	for sx: float in [-1.0, 1.0]:
+		_box(hips, Vector3(0.17 * w * sx, -0.05, 0.02), Vector3(0.03, 0.14, 0.12), m_dark)  # side pouches
+	# ---- torso (abdomen + chest plate with bevels, back plate, collar)
 	torso = _pivot(hips, Vector3(0, 0.08, 0))
-	_box(torso, Vector3(0, 0.12, 0), Vector3(0.34 * w, 0.2, 0.21), m_team)  # abdomen
-	_box(torso, Vector3(0, 0.34, 0), Vector3(0.42 * w, 0.28, 0.25), m_team)  # chest
-	_box(torso, Vector3(0, 0.3, -0.128), Vector3(0.07, 0.34, 0.01), m_accent)  # front light strip
-	_box(torso, Vector3(0, 0.32, 0.13), Vector3(0.26 * w, 0.3, 0.03), m_dark)  # back plate
-	_box(torso, Vector3(0, 0.36, 0.148), Vector3(0.18 * w, 0.04, 0.01), m_accent)
-	_cyl(torso, Vector3(0, 0.52, 0), 0.06, 0.08, m_skin)  # neck
-	# ---- head
-	head = _pivot(torso, Vector3(0, 0.56, 0))
-	_sphere(head, Vector3(0, 0.13, 0), Vector3(0.125, 0.145, 0.13), m_skin)
-	_box(head, Vector3(-0.045, 0.15, -0.118), Vector3(0.03, 0.025, 0.02), m_eye)
-	_box(head, Vector3(0.045, 0.15, -0.118), Vector3(0.03, 0.025, 0.02), m_eye)
-	_box(head, Vector3(0, 0.11, -0.13), Vector3(0.03, 0.04, 0.03), m_skin)  # nose
-	_build_headgear(v, m_team, m_dark, m_accent)
-	# ---- arms
-	var sx := 0.21 * w + 0.05
-	arm_l = _pivot(torso, Vector3(-sx, 0.45, 0))
-	arm_r = _pivot(torso, Vector3(sx, 0.45, 0))
+	_box(torso, Vector3(0, 0.12, 0), Vector3(0.32 * w, 0.2, 0.2), m_dark)          # under-suit
+	_box(torso, Vector3(0, 0.13, -0.006), Vector3(0.3 * w, 0.16, 0.2), m_team)     # abdomen plate
+	_box(torso, Vector3(0, 0.34, 0), Vector3(0.42 * w, 0.27, 0.25), m_team)        # chest
+	_box(torso, Vector3(0, 0.46, 0), Vector3(0.38 * w, 0.05, 0.23), m_team)        # bevel top
+	_box(torso, Vector3(0, 0.22, 0), Vector3(0.38 * w, 0.04, 0.23), m_dark)        # waist seam
+	for sx: float in [-1.0, 1.0]:
+		_box(torso, Vector3(0.205 * w * sx, 0.33, 0), Vector3(0.025, 0.22, 0.2), m_dark)  # side panels
+	_box(torso, Vector3(0, 0.3, -0.128), Vector3(0.06, 0.3, 0.012), m_accent)      # front light strip
+	_box(torso, Vector3(0, 0.32, 0.13), Vector3(0.27 * w, 0.3, 0.035), m_dark)     # back plate
+	_box(torso, Vector3(0, 0.38, 0.15), Vector3(0.18 * w, 0.035, 0.012), m_accent)
+	_box(torso, Vector3(0, 0.26, 0.15), Vector3(0.12 * w, 0.025, 0.012), m_accent)
+	var collar := _torus(torso, Vector3(0, 0.5, 0), 0.07, 0.105, m_dark)
+	collar.scale = Vector3(1.0, 0.6, 0.95)
+	_cyl(torso, Vector3(0, 0.53, 0), 0.058, 0.08, m_skin)                          # neck
+	_build_emblem(int(look.get("emblem", 0)), m_white)
+	# ---- head (skull, jaw, ears, eyes, brows, nose, mouth)
+	head = _pivot(torso, Vector3(0, 0.57, 0))
+	_sphere(head, Vector3(0, 0.135, 0), Vector3(0.122, 0.142, 0.128), m_skin)
+	_sphere(head, Vector3(0, 0.075, -0.02), Vector3(0.1, 0.075, 0.105), m_skin)   # jaw
+	for sx: float in [-1.0, 1.0]:
+		_sphere(head, Vector3(0.122 * sx, 0.13, 0.01), Vector3(0.022, 0.035, 0.02), m_skin)  # ears
+		_box(head, Vector3(0.045 * sx, 0.152, -0.116), Vector3(0.032, 0.026, 0.02), m_eye)
+		_box(head, Vector3(0.046 * sx, 0.157, -0.125), Vector3(0.01, 0.01, 0.004), m_white)  # eye glint
+		var brow := _box(head, Vector3(0.047 * sx, 0.183, -0.118), Vector3(0.042, 0.011, 0.016), _mat(skin_c.darkened(0.55), 0.9))
+		brow.rotation.z = -0.12 * sx
+	_box(head, Vector3(0, 0.115, -0.132), Vector3(0.028, 0.045, 0.03), m_skin)     # nose
+	_box(head, Vector3(0, 0.072, -0.118), Vector3(0.045, 0.008, 0.01), _mat(skin_c.darkened(0.35), 0.8))  # mouth
+	var style := int(look.get("head", -1))
+	if style < 0:
+		style = [0, 1, 2, 3][variant]
+	_build_headgear(style, m_team, m_dark, m_accent)
+	_build_body_extras(m_team, m_dark, m_accent)
+	# ---- arms (shoulder armour, sleeves, elbow pads, gloves)
+	var sx2 := 0.21 * w + 0.05
+	arm_l = _pivot(torso, Vector3(-sx2, 0.45, 0))
+	arm_r = _pivot(torso, Vector3(sx2, 0.45, 0))
 	for side in [arm_l, arm_r]:
-		_sphere(side, Vector3(0, 0, 0), Vector3(0.08, 0.08, 0.08) * w, m_team)  # shoulder
-		_capsule(side, Vector3(0, -0.15, 0), 0.055 * w, 0.3, m_team)  # upper arm sleeve
+		var sgn := -1.0 if side == arm_l else 1.0
+		_sphere(side, Vector3(0, 0, 0), Vector3(0.085, 0.085, 0.085) * w, m_team)
+		var pad := _box(side, Vector3(0.03 * sgn, 0.035, 0), Vector3(0.12, 0.05, 0.15) * w, m_dark)  # shoulder plate
+		pad.rotation.z = 0.35 * sgn
+		_capsule(side, Vector3(0, -0.15, 0), 0.056 * w, 0.3, m_team)
+		_box(side, Vector3(0.0, -0.17, -0.052 * w), Vector3(0.02, 0.16, 0.01), m_accent)  # sleeve stripe
 	fore_l = _pivot(arm_l, Vector3(0, -0.3, 0))
 	fore_r = _pivot(arm_r, Vector3(0, -0.3, 0))
 	for f in [fore_l, fore_r]:
+		_sphere(f, Vector3(0, 0.0, 0.01), Vector3(0.05, 0.05, 0.055), m_dark)   # elbow pad
 		_capsule(f, Vector3(0, -0.12, 0), 0.047, 0.26, m_skin)
-		_box(f, Vector3(0, -0.06, 0), Vector3(0.1, 0.05, 0.1), m_dark)  # wrist band
-		_sphere(f, Vector3(0, -0.27, 0), Vector3(0.055, 0.06, 0.05), m_skin)  # hand
-	# ---- legs
+		_box(f, Vector3(0, -0.07, 0), Vector3(0.105, 0.06, 0.105), m_dark)       # wrist guard
+		_box(f, Vector3(0, -0.07, -0.054), Vector3(0.05, 0.02, 0.006), m_accent)
+		_sphere(f, Vector3(0, -0.265, 0), Vector3(0.058, 0.064, 0.052), m_glove)  # glove
+		_box(f, Vector3(0, -0.31, -0.012), Vector3(0.07, 0.05, 0.06), m_glove)    # fingers
+	# ---- legs (thighs with stripe, knee pads, shins, detailed sneakers)
 	leg_l = _pivot(hips, Vector3(-0.1 * w, -0.08, 0))
 	leg_r = _pivot(hips, Vector3(0.1 * w, -0.08, 0))
 	for l in [leg_l, leg_r]:
-		_capsule(l, Vector3(0, -0.2, 0), 0.075 * w, 0.42, m_pants)
-		_box(l, Vector3(0, -0.2, -0.07), Vector3(0.1, 0.06, 0.02), m_accent)
+		var sgn2 := -1.0 if l == leg_l else 1.0
+		_capsule(l, Vector3(0, -0.2, 0), 0.077 * w, 0.42, m_pants)
+		_box(l, Vector3(0.075 * w * sgn2, -0.2, 0), Vector3(0.012, 0.3, 0.035), m_accent)  # side stripe
+		_box(l, Vector3(0.06 * w * sgn2, -0.12, 0.01), Vector3(0.04, 0.1, 0.1), m_dark)   # thigh pocket
 	shin_l = _pivot(leg_l, Vector3(0, -0.4, 0))
 	shin_r = _pivot(leg_r, Vector3(0, -0.4, 0))
 	for s in [shin_l, shin_r]:
-		_box(s, Vector3(0, -0.01, -0.06), Vector3(0.13, 0.12, 0.05), m_team)  # knee pad
-		_capsule(s, Vector3(0, -0.2, 0), 0.062, 0.36, m_pants)
-		_box(s, Vector3(0, -0.405, -0.04), Vector3(0.13, 0.11, 0.27), m_shoe)
-		_box(s, Vector3(0, -0.455, -0.04), Vector3(0.14, 0.03, 0.28), m_sole)
-		_box(s, Vector3(0, -0.37, -0.12), Vector3(0.1, 0.03, 0.06), m_accent)
+		_box(s, Vector3(0, -0.01, -0.062), Vector3(0.135, 0.13, 0.05), m_team)  # knee pad
+		_box(s, Vector3(0, 0.03, -0.088), Vector3(0.1, 0.015, 0.006), m_accent)
+		_capsule(s, Vector3(0, -0.2, 0), 0.063, 0.36, m_pants)
+		_box(s, Vector3(0, -0.3, 0), Vector3(0.12, 0.06, 0.12), m_dark)          # ankle cuff
+		_box(s, Vector3(0, -0.4, -0.04), Vector3(0.13, 0.11, 0.27), m_shoe)
+		_box(s, Vector3(0, -0.38, -0.175), Vector3(0.12, 0.07, 0.03), m_shoe)    # toe cap
+		_box(s, Vector3(0, -0.455, -0.04), Vector3(0.142, 0.032, 0.285), m_sole)
+		_box(s, Vector3(0, -0.355, -0.1), Vector3(0.08, 0.012, 0.1), m_dark)     # laces
+		_box(s, Vector3(0.067, -0.4, -0.04), Vector3(0.006, 0.05, 0.18), m_accent)
+		_box(s, Vector3(-0.067, -0.4, -0.04), Vector3(0.006, 0.05, 0.18), m_accent)
+	# Merge the many small parts of every bone into one mesh (few draw calls).
+	for bone in [hips, torso, head, arm_l, arm_r, fore_l, fore_r, leg_l, leg_r, shin_l, shin_r]:
+		_merge_bone(bone)
 	weapon_node = null
 	var prev_weapon := weapon_id
 	weapon_id = -1
@@ -150,40 +247,110 @@ func set_weapon(i: int) -> void:
 	set_first_person(_first_person)
 
 
-func _build_headgear(v: Dictionary, m_team: Material, m_dark: Material, m_accent: Material) -> void:
-	match variant:
-		0:  # STRIKER: sport cap
-			var cap := _sphere(head, Vector3(0, 0.19, 0), Vector3(0.135, 0.11, 0.14), m_team)
-			cap.position.y = 0.2
-			_box(head, Vector3(0, 0.22, -0.15), Vector3(0.2, 0.025, 0.14), m_dark)
-			_box(head, Vector3(0, 0.29, 0), Vector3(0.04, 0.02, 0.04), m_accent)
-		1:  # RUNNER: hair + headband
-			_sphere(head, Vector3(0, 0.21, 0.01), Vector3(0.13, 0.09, 0.135), _mat(Color(0.1, 0.07, 0.05), 0.9))
-			_box(head, Vector3(0, 0.19, 0), Vector3(0.27, 0.04, 0.27), m_team)
-			_box(head, Vector3(0, 0.19, -0.137), Vector3(0.08, 0.03, 0.01), m_accent)
-		2:  # GUARDIAN: full helmet with visor + shoulder pads
+func _visor_color() -> Color:
+	var vc: Color = VISORS[clampi(int(look.get("visor", 0)), 0, VISORS.size() - 1)].color
+	return team_color.lightened(0.3) if vc.r < 0.0 else vc
+
+
+func _visor_mat() -> StandardMaterial3D:
+	var visor := _mat(Color(0.05, 0.08, 0.1), 0.12, 0.6)
+	visor.emission_enabled = true
+	visor.emission = _visor_color()
+	visor.emission_energy_multiplier = 1.0
+	return visor
+
+
+func _build_headgear(style: int, m_team: Material, m_dark: Material, m_accent: Material) -> void:
+	var hair := _mat(Color(0.1, 0.07, 0.05), 0.9)
+	match style:
+		0:  # SPORT CAP
+			var cap := _sphere(head, Vector3(0, 0.2, 0), Vector3(0.135, 0.11, 0.14), m_team)
+			cap.position.y = 0.205
+			_box(head, Vector3(0, 0.222, -0.15), Vector3(0.2, 0.022, 0.14), m_dark)
+			_box(head, Vector3(0, 0.292, 0), Vector3(0.04, 0.02, 0.04), m_accent)
+			_box(head, Vector3(0, 0.25, -0.13), Vector3(0.06, 0.04, 0.01), m_accent)
+		1:  # HEADBAND + hair
+			_sphere(head, Vector3(0, 0.215, 0.012), Vector3(0.13, 0.09, 0.135), hair)
+			_box(head, Vector3(0, 0.195, 0), Vector3(0.265, 0.04, 0.27), m_team)
+			_box(head, Vector3(0, 0.195, -0.137), Vector3(0.08, 0.03, 0.01), m_accent)
+			_box(head, Vector3(0, 0.2, 0.15), Vector3(0.04, 0.03, 0.06), m_team)   # knot
+		2:  # FULL HELMET with visor
 			_sphere(head, Vector3(0, 0.15, 0.0), Vector3(0.155, 0.17, 0.16), m_team)
-			var visor := _mat(Color(0.05, 0.08, 0.1), 0.15, 0.6)
-			visor.emission_enabled = true
-			visor.emission = team_color.lightened(0.3)
-			visor.emission_energy_multiplier = 0.8
-			_accent_mats.append(visor)
-			_box(head, Vector3(0, 0.15, -0.135), Vector3(0.22, 0.07, 0.06), visor)
+			_box(head, Vector3(0, 0.15, -0.135), Vector3(0.22, 0.07, 0.06), _visor_mat())
 			_box(head, Vector3(0, 0.3, 0.0), Vector3(0.05, 0.05, 0.22), m_dark)
-			_box(torso, Vector3(-0.3, 0.5, 0), Vector3(0.18, 0.07, 0.24), m_dark)
-			_box(torso, Vector3(0.3, 0.5, 0), Vector3(0.18, 0.07, 0.24), m_dark)
-		3:  # ACE: spiky hair, goggles, backpack, collar
-			var hair := _mat(Color(0.85, 0.7, 0.35), 0.9)
+			for sx: float in [-1.0, 1.0]:
+				_cyl(head, Vector3(0.15 * sx, 0.14, 0), 0.03, 0.02, m_dark).rotation.z = PI * 0.5
+		3:  # GOGGLES + spiky hair
+			var hc := _mat(Color(0.85, 0.7, 0.35), 0.9)
 			for i in 5:
 				var a := -0.5 + i * 0.25
-				_cone(head, Vector3(sin(a) * 0.08, 0.27, cos(a) * 0.06 + 0.02), 0.05, 0.12, hair, Vector3(-0.5 + i * 0.05, 0, a * 0.6))
-			_sphere(head, Vector3(0, 0.2, 0.02), Vector3(0.13, 0.08, 0.13), hair)
+				_cone(head, Vector3(sin(a) * 0.08, 0.27, cos(a) * 0.06 + 0.02), 0.05, 0.12, hc, Vector3(-0.5 + i * 0.05, 0, a * 0.6))
+			_sphere(head, Vector3(0, 0.2, 0.02), Vector3(0.13, 0.08, 0.13), hc)
 			_box(head, Vector3(0, 0.2, -0.005), Vector3(0.27, 0.035, 0.27), m_dark)
-			_box(head, Vector3(-0.05, 0.2, -0.135), Vector3(0.07, 0.05, 0.03), m_accent)
-			_box(head, Vector3(0.05, 0.2, -0.135), Vector3(0.07, 0.05, 0.03), m_accent)
+			var lens := _visor_mat()
+			_box(head, Vector3(-0.05, 0.2, -0.135), Vector3(0.07, 0.05, 0.03), lens)
+			_box(head, Vector3(0.05, 0.2, -0.135), Vector3(0.07, 0.05, 0.03), lens)
+		4:  # SHORT HAIR
+			_sphere(head, Vector3(0, 0.215, 0.015), Vector3(0.13, 0.085, 0.134), hair)
+			_box(head, Vector3(0, 0.235, -0.11), Vector3(0.18, 0.03, 0.04), hair)
+		5:  # MOHAWK
+			_sphere(head, Vector3(0, 0.2, 0.015), Vector3(0.126, 0.07, 0.13), _mat(Color(0.25, 0.2, 0.16), 0.9))
+			var mo := _mat(team_color.lightened(0.15), 0.7)
+			for i in 6:
+				var z := -0.09 + i * 0.04
+				_box(head, Vector3(0, 0.27 + sin(i * 0.6) * 0.015, z), Vector3(0.035, 0.1 - absf(i - 2.5) * 0.012, 0.035), mo)
+		6:  # BEANIE
+			_sphere(head, Vector3(0, 0.21, 0.01), Vector3(0.135, 0.12, 0.14), m_team)
+			var rim := _torus(head, Vector3(0, 0.18, 0.005), 0.12, 0.14, m_dark)
+			rim.scale = Vector3(1.0, 0.8, 1.04)
+			_sphere(head, Vector3(0, 0.335, 0.01), Vector3(0.04, 0.04, 0.04), m_accent)
+		_:
+			_sphere(head, Vector3(0, 0.215, 0.015), Vector3(0.13, 0.085, 0.134), hair)
+
+
+## Class-specific body parts that do not depend on the chosen headgear.
+func _build_body_extras(m_team: Material, m_dark: Material, m_accent: Material) -> void:
+	match variant:
+		1:  # RUNNER: racing number plate on the back
+			_box(torso, Vector3(0, 0.3, 0.152), Vector3(0.2, 0.16, 0.01), _mat(Color(0.95, 0.95, 0.97), 0.5))
+		2:  # GUARDIAN: big shoulder pads
+			_box(torso, Vector3(-0.3, 0.5, 0), Vector3(0.18, 0.07, 0.24), m_dark)
+			_box(torso, Vector3(0.3, 0.5, 0), Vector3(0.18, 0.07, 0.24), m_dark)
+			_box(torso, Vector3(-0.3, 0.54, 0), Vector3(0.12, 0.02, 0.18), m_team)
+			_box(torso, Vector3(0.3, 0.54, 0), Vector3(0.12, 0.02, 0.18), m_team)
+		3:  # ACE: backpack and collar
 			_box(torso, Vector3(0, 0.3, 0.19), Vector3(0.28, 0.32, 0.13), m_dark)
 			_box(torso, Vector3(0, 0.36, 0.26), Vector3(0.2, 0.04, 0.01), m_accent)
 			_box(torso, Vector3(0, 0.49, 0), Vector3(0.3, 0.06, 0.27), m_team)
+
+
+## Chest emblem chosen in the appearance editor.
+func _build_emblem(e: int, m: Material) -> void:
+	var p := Vector3(0.09, 0.37, -0.128)
+	match e:
+		1:  # STAR
+			for i in 3:
+				var b := _box(torso, p, Vector3(0.07, 0.018, 0.006), m)
+				b.rotation.z = i * PI / 3.0
+		2:  # BOLT
+			var a := _box(torso, p + Vector3(0.008, 0.018, 0), Vector3(0.016, 0.045, 0.006), m)
+			a.rotation.z = -0.5
+			var b2 := _box(torso, p + Vector3(-0.008, -0.018, 0), Vector3(0.016, 0.045, 0.006), m)
+			b2.rotation.z = -0.5
+			_box(torso, p, Vector3(0.03, 0.012, 0.006), m)
+		3:  # RING
+			var r := _torus(torso, p, 0.022, 0.034, m)
+			r.rotation.x = PI * 0.5
+		4:  # CHEVRON
+			for sgn: float in [-1.0, 1.0]:
+				var c := _box(torso, p + Vector3(0.016 * sgn, 0, 0), Vector3(0.04, 0.014, 0.006), m)
+				c.rotation.z = 0.6 * sgn
+		5:  # DIAMOND
+			var d := _box(torso, p, Vector3(0.045, 0.045, 0.006), m)
+			d.rotation.z = PI * 0.25
+		6:  # CROSS
+			_box(torso, p, Vector3(0.06, 0.016, 0.006), m)
+			_box(torso, p, Vector3(0.016, 0.06, 0.006), m)
 
 
 # ---------------------------------------------------------------- appearance
@@ -245,6 +412,7 @@ func _process(delta: float) -> void:
 
 	_crouch_amt = move_toward(_crouch_amt, 1.0 if crouch else 0.0, delta * 6.0)
 	recoil = maxf(0.0, recoil - delta * 8.0)
+	_flinch = move_toward(_flinch, 0.0, delta * 4.5)
 	if weapon_node:
 		weapon_node.visible = emote == "" and armed
 	if emote == "victory":
@@ -265,7 +433,18 @@ func _process(delta: float) -> void:
 		_phase += delta * (4.0 + move_speed * 1.25)
 	elif turning:
 		_phase += delta * 9.0
-	var sw := sin(_phase)
+	# Direction of travel relative to facing: strafing turns the hips,
+	# walking backwards plays the cycle in reverse.
+	var ang := 0.0
+	var back := 1.0
+	if move_local.length() > 0.3 and move_speed > 0.4:
+		ang = atan2(move_local.x, move_local.y)
+		if absf(ang) > 1.95:
+			back = -1.0
+			ang = ang - signf(ang) * PI
+	var hip_twist := clampf(-ang * 0.55, -0.7, 0.7) * walk
+	hips.rotation.y = lerp_angle(hips.rotation.y, hip_twist, k * 0.6)
+	var sw := sin(_phase) * back
 	var leg_amp := 0.55 * walk + 0.4 * run
 	var arm_amp := 0.45 * walk + 0.55 * run
 	if turning:
@@ -286,9 +465,11 @@ func _process(delta: float) -> void:
 		_rot(arm_r, sw * arm_amp + breathe, 0.1 + breathe, k)
 		_rot(fore_l, 0.25 + 0.9 * run + 0.2 * walk, 0.0, k)
 		_rot(fore_r, 0.25 + 0.9 * run + 0.2 * walk, 0.0, k)
-	_rot(torso, -0.05 * walk - 0.2 * run - land_c * 0.2 - 0.18 * c, 0.0, k)
-	torso.rotation.y = lerpf(torso.rotation.y, clampf(turn_rate * 0.06, -0.35, 0.35) + sw * 0.08 * run, k)
-	_rot(head, 0.05 * walk + 0.12 * run + 0.15 * c, 0.0, k)
+	var sway := sin(_time * 0.8) * 0.03 * (1.0 - walk)
+	_rot(torso, -0.05 * walk - 0.2 * run * back - land_c * 0.2 - 0.18 * c + _flinch * 0.35 + aim_pitch * 0.15, sway - hip_twist * 0.1, k)
+	torso.rotation.y = lerpf(torso.rotation.y, clampf(turn_rate * 0.06, -0.35, 0.35) + sw * 0.08 * run - hip_twist, k)
+	_rot(head, 0.05 * walk + 0.12 * run + 0.15 * c + aim_pitch * 0.45 + _flinch * 0.25, -sway * 0.6, k)
+	hips.position.x = lerpf(hips.position.x, sin(_time * 0.8) * 0.014 * (1.0 - walk), k)
 	var bob := absf(cos(_phase)) * (0.035 * walk + 0.05 * run)
 	var idle_bob := sin(_time * 2.2) * 0.008 * (1.0 - walk)
 	hips.position.y = lerpf(hips.position.y, _hips_base - 0.02 * walk - 0.05 * run + bob + idle_bob - land_c * 0.14 - 0.4 * c, k)
@@ -299,7 +480,7 @@ func _process(delta: float) -> void:
 func _arms_armed(k: float, run: float) -> void:
 	if not armed or weapon_node == null:
 		return
-	var lift := 1.4 - 0.75 * run + recoil * 0.25
+	var lift := 1.4 - 0.75 * run + recoil * 0.25 + aim_pitch * 0.8 - _flinch * 0.3 + sin(_phase * 2.0) * 0.035 * clampf(move_speed / 4.0, 0.0, 1.0)
 	_rot(arm_r, lift, 0.08, k)
 	_rot(fore_r, 0.15 + recoil * 0.15, 0.0, k)
 	_rot(arm_l, lift - 0.15, 0.55, k)
@@ -407,8 +588,8 @@ func _sphere(parent: Node3D, pos: Vector3, radii: Vector3, mat: Material) -> Mes
 	var sm := SphereMesh.new()
 	sm.radius = 1.0
 	sm.height = 2.0
-	sm.radial_segments = 10
-	sm.rings = 6
+	sm.radial_segments = 14
+	sm.rings = 8
 	var mi := _add_mesh(parent, sm, pos, mat)
 	mi.scale = radii
 	return mi
@@ -418,9 +599,51 @@ func _capsule(parent: Node3D, pos: Vector3, radius: float, height: float, mat: M
 	var cm := CapsuleMesh.new()
 	cm.radius = radius
 	cm.height = maxf(height, radius * 2.0 + 0.01)
-	cm.radial_segments = 8
-	cm.rings = 2
+	cm.radial_segments = 12
+	cm.rings = 3
 	return _add_mesh(parent, cm, pos, mat)
+
+
+func _merge_bone(bone: Node3D) -> void:
+	var groups := {}
+	var parts: Array = []
+	for c in bone.get_children():
+		if c is MeshInstance3D and c.mesh != null:
+			parts.append(c)
+			var key: Material = c.material_override
+			if not groups.has(key):
+				var st := SurfaceTool.new()
+				st.begin(Mesh.PRIMITIVE_TRIANGLES)
+				groups[key] = st
+			(groups[key] as SurfaceTool).append_from(c.mesh, 0, c.transform)
+	if parts.size() < 2:
+		return
+	var am := ArrayMesh.new()
+	var mats: Array = []
+	for key in groups.keys():
+		var st: SurfaceTool = groups[key]
+		st.commit(am)
+		mats.append(key)
+	for i in mats.size():
+		am.surface_set_material(i, mats[i])
+	for c in parts:
+		_meshes.erase(c)
+		bone.remove_child(c)
+		c.free()
+	var mi := MeshInstance3D.new()
+	mi.name = "Merged"
+	mi.mesh = am
+	bone.add_child(mi)
+	_meshes.append(mi)
+
+
+func _torus(parent: Node3D, pos: Vector3, inner: float, outer: float, mat: Material) -> MeshInstance3D:
+	var tm := TorusMesh.new()
+	tm.inner_radius = inner
+	tm.outer_radius = outer
+	tm.rings = 18
+	tm.ring_segments = 8
+	return _add_mesh(parent, tm, pos, mat)
 
 
 func _cyl(parent: Node3D, pos: Vector3, radius: float, height: float, mat: Material) -> MeshInstance3D:

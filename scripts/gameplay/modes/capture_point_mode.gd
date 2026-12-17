@@ -75,6 +75,7 @@ func _on_owner_changed(z: CaptureZone, before: int) -> void:
 				a.score += 5
 				a.captures += 1
 		m.announce(tr("%s CAPTURED ZONE %s") % [Game.TEAM_SHORT[z.owner_team], z.zone_id], Game.team_color(z.owner_team))
+		m.voice_event({z.owner_team: "zone_captured", 1 - z.owner_team: "zone_lost"})
 		Effects.ring(m, z.global_position + Vector3(0, 0.2, 0), Game.team_color(z.owner_team), z.radius * 1.4, 0.8)
 		Audio.play("capture" if z.owner_team == m.player.team else "zone_lost", -2.0)
 	elif before >= 0:

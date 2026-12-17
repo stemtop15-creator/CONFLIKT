@@ -307,6 +307,10 @@ func _update_model(hspeed: float, delta: float) -> void:
 	if model == null:
 		return
 	model.move_speed = hspeed
+	var fwd := get_forward()
+	var right := Vector3(-fwd.z, 0.0, fwd.x)
+	model.move_local = Vector2(velocity.dot(right), velocity.dot(fwd))
+	model.aim_pitch = aim_pitch_for_model()
 	model.on_floor = is_on_floor()
 	model.vertical_velocity = velocity.y
 	var yaw_delta := wrapf(look_yaw - _prev_yaw, -PI, PI)
@@ -405,6 +409,8 @@ func fire_at(aim_point: Vector3, extra_spread := 0.0) -> bool:
 			pr.setup(self, muzzle, d, float(w.speed), float(w.range), float(w.damage), col)
 	if match_node.net and match_node.net.is_host():
 		match_node.net.broadcast_shot(self, muzzle, dirs)
+	if match_node.recorder:
+		match_node.recorder.add_shot(self, muzzle, dirs, weapon_index)
 	Effects.flash(match_node, muzzle, col)
 	Audio.play_at(String(w.sound), muzzle, 0.0 if is_player else -8.0, 40.0)
 	model.recoil = 1.0
@@ -416,6 +422,8 @@ func fire_at(aim_point: Vector3, extra_spread := 0.0) -> bool:
 ## CLIENT: show a shot that happened on the host (no damage is applied here).
 func visual_fire(muzzle: Vector3, dirs: Array, weapon_i: int) -> void:
 	var w := Weapons.def(weapon_i)
+	if match_node and match_node.recorder:
+		match_node.recorder.add_shot(self, muzzle, dirs, weapon_i)
 	var col := team_color.lightened(0.2)
 	for d in dirs:
 		if float(w.speed) <= 0.0:
@@ -498,6 +506,11 @@ func respawn() -> void:
 
 func on_respawned() -> void:
 	pass
+
+
+## Head / arm pitch for the character model (overridden by the player and bots).
+func aim_pitch_for_model() -> float:
+	return 0.0
 
 
 func on_damaged(_by: Actor, _amount: float) -> void:

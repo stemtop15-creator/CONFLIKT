@@ -18,6 +18,7 @@ var static_body: StaticBody3D
 var env: Environment
 var sun: DirectionalLight3D
 var sky_mat: ProceduralSkyMaterial
+var _cloud_mats: Array = []
 ## Active weather: "clear", "rain", "fog". Set by apply_conditions().
 var weather := "clear"
 var time_of_day := "default"
@@ -31,6 +32,8 @@ var core_points: Array = []           # Array[Vector3]
 var relay_point := Vector3.ZERO
 var uplink_point := Vector3.ZERO
 var roam_points: Array = []           # Array[Vector3]
+var flag_points: Array = []           # team -> Vector3 (Capture the Flag bases; auto if empty)
+var hill_points: Array = []           # King of the Hill positions (auto if empty)
 
 var _batches: Dictionary = {}         # Material -> SurfaceTool
 var _no_shadow: Dictionary = {}       # Material -> true
@@ -567,6 +570,7 @@ func stripe(pos: Vector3, size: Vector3, m: Material, rot_y := 0.0) -> void:
 func clouds(count: int, height: float, radius: float, c := Color(1, 1, 1)) -> void:
 	var m := mat(c, 1.0, 0.0, 0.25)
 	_no_shadow[m] = true
+	_cloud_mats.append(m)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash(map_title)
 	for i in count:
@@ -646,6 +650,33 @@ func _bake_navigation() -> void:
 	nm.filter_baking_aabb = AABB(Vector3(bounds.position.x - 1, -2, bounds.position.y - 1), Vector3(bounds.size.x + 2, 40, bounds.size.y + 2))
 	nav_region.navigation_mesh = nm
 	nav_region.bake_navigation_mesh(false)
+
+
+## Capture the Flag base of a team: given by the map or 9 m in front of the spawn pad.
+func get_flag_point(team: int) -> Vector3:
+	if flag_points.size() == 2:
+		return flag_points[team]
+	var sp: Array = spawns[clampi(team, 0, 1)]
+	var c := Vector3.ZERO
+	for p: Vector3 in sp:
+		c += p
+	c /= maxf(1.0, sp.size())
+	var yaw: float = spawn_yaw[clampi(team, 0, 1)]
+	var fwd := Vector3(-sin(yaw), 0, -cos(yaw))
+	return Vector3(c.x, 0, c.z) + fwd * 15.0
+
+
+## King of the Hill positions: given by the map or the zones plus relay / uplink.
+func get_hill_points() -> Array:
+	if not hill_points.is_empty():
+		return hill_points
+	var out: Array = []
+	for z in zone_points:
+		out.append(z.pos)
+	for p: Vector3 in [relay_point, uplink_point]:
+		if p != Vector3.ZERO:
+			out.append(p)
+	return out
 
 
 func get_spawn_points(team: int) -> Array:
@@ -811,6 +842,9 @@ func apply_conditions(tod: int, w: int) -> void:
 			env.glow_intensity = 1.1
 			sky_mat.sky_energy_multiplier = 0.5
 			sky_mat.sky_cover_modulate = Color(0.3, 0.33, 0.45, 0.6)
+			for cm: StandardMaterial3D in _cloud_mats:
+				cm.albedo_color = cm.albedo_color.darkened(0.8)
+				cm.emission_energy_multiplier = 0.04
 			_night_lights()
 	match weather:
 		"rain":
@@ -820,6 +854,8 @@ func apply_conditions(tod: int, w: int) -> void:
 			sky_mat.sky_horizon_color = sky_mat.sky_horizon_color.lerp(Color(0.45, 0.47, 0.5) * k, 0.7)
 			sky_mat.ground_horizon_color = sky_mat.sky_horizon_color
 			sky_mat.sky_cover_modulate = Color(0.55 * k, 0.57 * k, 0.62 * k, 1.0)
+			for cm: StandardMaterial3D in _cloud_mats:
+				cm.albedo_color = cm.albedo_color.lerp(Color(0.5, 0.52, 0.56) * k, 0.6)
 			sun.light_energy *= 0.55
 			env.fog_density *= 2.2
 			env.fog_sun_scatter = 0.0

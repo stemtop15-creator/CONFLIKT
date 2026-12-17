@@ -114,7 +114,8 @@ func _think() -> void:
 	# Bonuses: low energy -> look for ENERGY; otherwise grab anything close when calm.
 	var low := hp < 45.0
 	var pk: Pickup = match_node.find_pickup(self, "energy" if low else "", 30.0 if low else 14.0)
-	if pk and (low or (visible_enemy == null and randf() < 0.5)):
+	var focus: bool = goal.get("focus", false)
+	if pk and (low or (visible_enemy == null and randf() < 0.5 and not focus)):
 		goal = {"pos": pk.global_position, "radius": 0.8, "hold": false, "key": "pickup"}
 		target_actor = null
 		_set_state(State.OBJECTIVE)
@@ -138,6 +139,8 @@ func _think() -> void:
 			var goal_dist := global_position.distance_to(goal.pos)
 			var enemy_in_goal := visible_enemy.global_position.distance_to(goal.pos) < float(goal.get("radius", 4.0)) + 2.0
 			chase = enemy_in_goal or dist_enemy < 10.0 or (dist_enemy < 22.0 and randf() < P.aggr and goal_dist > 6.0)
+			if focus:
+				chase = dist_enemy < 7.0 and goal_dist > 14.0
 	if aggro_actor and is_instance_valid(aggro_actor) and aggro_until > _now and aggro_actor.can_be_tagged():
 		var ad := global_position.distance_to(aggro_actor.global_position)
 		if ad < P.view and (visible_enemy == null or ad < dist_enemy + 3.0):
@@ -156,7 +159,7 @@ func _think() -> void:
 		else:
 			_set_state(State.OBJECTIVE)
 			_go_to(goal.pos, goal.get("key", ""))
-		_sprint_wish = randf() < P.sprint and global_position.distance_to(goal.pos) > 8.0
+		_sprint_wish = (randf() < P.sprint or focus) and global_position.distance_to(goal.pos) > 8.0
 		return
 
 	# No objective: hunt enemies (score modes) or roam.
@@ -493,3 +496,9 @@ func on_respawned() -> void:
 	seen_since.clear()
 	_stuck_count = 0
 	_think_timer = 0.1
+
+
+func aim_pitch_for_model() -> float:
+	if state == State.CHASE or _fire_target != null:
+		return clampf(asin(clampf(get_aim_direction().y, -1.0, 1.0)), -0.8, 0.8)
+	return 0.0

@@ -86,9 +86,12 @@ func _build_world() -> void:
 
 func _refresh_characters() -> void:
 	var team: int = Game.player_team
+	hero.look = Game.look.duplicate()
 	hero.build(Game.character, Game.team_color(team))
 	hero.set_trim(Game.active_trim_id())
+	mate.look = {"head": -1, "suit": 3, "visor": 1, "emblem": 2, "skin": 4}
 	mate.build((Game.character + 1) % 4, Game.team_color(team))
+	rival.look = {"head": 5, "suit": 5, "visor": 3, "emblem": 4, "skin": 2}
 	rival.build((Game.character + 2) % 4, Game.team_color(1 - team))
 	# Relaxed poses in the menu (no weapons pointed at the viewer)
 	for c in [hero, mate, rival]:
@@ -231,6 +234,7 @@ func _build_ui() -> void:
 	content_holder.size = Vector2(940, 1080)
 	content_holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	ui.add_child(content_holder)
+	_build_daily_panel()
 	_update_summary()
 	# Gamepad: focus the first button so the D-pad / stick can navigate.
 	if not Input.get_connected_joypads().is_empty():
@@ -245,6 +249,50 @@ func _build_ui() -> void:
 	t.tween_property(logo_box, "modulate:a", 1.0, 0.8).set_delay(0.2)
 	t.tween_property(nav, "modulate:a", 1.0, 0.8).set_delay(0.45)
 	t.tween_property(nav, "position:x", 80.0, 0.6).from(40.0).set_delay(0.45).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+
+
+var _daily_panel: Control
+
+
+## Daily challenges card on the home screen (bottom right).
+func _build_daily_panel() -> void:
+	var p := UIKit.panel(Color(0.04, 0.06, 0.09, 0.82), 12, 18)
+	p.position = Vector2(1920 - 40 - 520, 1080 - 40 - 250)
+	p.custom_minimum_size = Vector2(520, 0)
+	ui.add_child(p)
+	_daily_panel = p
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 8)
+	p.add_child(v)
+	var head := HBoxContainer.new()
+	v.add_child(head)
+	var t := UIKit.label("DAILY CHALLENGES", 18, Color(0.4, 1.0, 0.6), true)
+	t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(t)
+	var left := DailyChallenges.seconds_left()
+	head.add_child(UIKit.label(tr("new in %dh %02dm") % [left / 3600, (left % 3600) / 60], 13, UIKit.MUTED))
+	for e in DailyChallenges.current():
+		var c := DailyChallenges.def(String(e.id))
+		if c.is_empty():
+			continue
+		var row := VBoxContainer.new()
+		row.add_theme_constant_override("separation", 3)
+		v.add_child(row)
+		var h := HBoxContainer.new()
+		row.add_child(h)
+		var done: bool = e.done
+		var l := UIKit.label(("✓  " if done else "") + DailyChallenges.text(String(e.id)), 15, Color(0.55, 1.0, 0.65) if done else UIKit.TEXT, true)
+		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		l.clip_text = true
+		h.add_child(l)
+		h.add_child(UIKit.label("%d / %d   +%d XP" % [int(e.progress), int(c.target), int(c.xp)], 13, UIKit.GOLD if not done else UIKit.MUTED, true))
+		var bar := ProgressBar.new()
+		bar.custom_minimum_size = Vector2(0, 6)
+		bar.show_percentage = false
+		bar.max_value = float(c.target)
+		bar.value = float(e.progress)
+		bar.add_theme_stylebox_override("fill", UIKit.box(Color(0.4, 1.0, 0.6) if done else UIKit.ACCENT, 3, 0, Color.TRANSPARENT, 0))
+		row.add_child(bar)
 
 
 func _update_summary() -> void:
@@ -265,6 +313,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 
+func _exit_tree() -> void:
+	Net.stop_discovery()
+
+
 # ================================================================= sections
 func show_section(s: String) -> void:
 	if s == "EXIT":
@@ -278,8 +330,12 @@ func show_section(s: String) -> void:
 			b.add_theme_color_override("font_color", UIKit.ACCENT)
 		else:
 			b.remove_theme_color_override("font_color")
+	if s != "MULTIPLAYER" or Net.is_online:
+		Net.stop_discovery()
 	current_section = s
 	_settings_panel = null
+	if _daily_panel:
+		_daily_panel.visible = s == ""
 	if current_panel:
 		var old := current_panel
 		var t := create_tween().set_parallel(true)
@@ -313,6 +369,7 @@ func show_section(s: String) -> void:
 		"PLAY": _build_play(v)
 		"TRAINING": _build_training(v)
 		"MATCH RULES": _build_rules(v)
+		"CUSTOMIZE LOOK": _build_customize(v)
 		"MULTIPLAYER": _build_multiplayer(v)
 		"GAME MODES": _build_modes(v)
 		"TEAM SELECTION": _build_teams(v)
@@ -531,6 +588,14 @@ func _build_multiplayer(v: VBoxContainer) -> void:
 			if Net.join(ip_edit.text):
 				_refresh_section(), Vector2(200, 50)))
 		v.add_child(UIKit.label(tr("Port %d (UDP). Over the internet the host must forward this port on the router.") % Net.DEFAULT_PORT, 14, UIKit.MUTED))
+		v.add_child(UIKit.label("GAMES IN YOUR NETWORK", 18, UIKit.TEXT, true))
+		_lan_list = VBoxContainer.new()
+		_lan_list.add_theme_constant_override("separation", 6)
+		v.add_child(_lan_list)
+		Net.start_discovery()
+		if not Net.servers_changed.is_connected(_fill_lan):
+			Net.servers_changed.connect(_fill_lan)
+		_fill_lan()
 	else:
 		_mp_status = UIKit.label("", 17, UIKit.ACCENT, true)
 		_mp_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -543,6 +608,7 @@ func _build_multiplayer(v: VBoxContainer) -> void:
 		_fill_lobby()
 		var bh := HBoxContainer.new()
 		v.add_child(bh)
+		_build_chat(v)
 		bh.add_child(UIKit.button("SWITCH TEAM", func() -> void: Net.switch_team(), Vector2(220, 52)))
 		bh.add_child(UIKit.button("LEAVE", func() -> void:
 			Net.leave()
@@ -559,6 +625,81 @@ func _build_multiplayer(v: VBoxContainer) -> void:
 	if not Net.lobby_changed.is_connected(_on_lobby_changed):
 		Net.lobby_changed.connect(_on_lobby_changed)
 		Net.status_changed.connect(_on_net_status)
+
+
+var _lan_list: VBoxContainer
+var _chat_box: VBoxContainer
+
+
+func _fill_lan() -> void:
+	if _lan_list == null or not is_instance_valid(_lan_list):
+		return
+	for c in _lan_list.get_children():
+		c.queue_free()
+	if Net.servers.is_empty():
+		_lan_list.add_child(UIKit.label("Searching… no games found yet.", 15, UIKit.MUTED))
+		return
+	for ip in Net.servers.keys():
+		var s: Dictionary = Net.servers[ip]
+		var h := HBoxContainer.new()
+		_lan_list.add_child(h)
+		var l := UIKit.label("%s   •   %s   •   %s   •   %d %s   (%s)" % [String(s.get("name", "?")), String(s.get("mode", "")), String(s.get("map", "")),
+			int(s.get("players", 1)), tr("players"), tr(String(s.get("state", "lobby")).to_upper())], 16, UIKit.TEXT, true)
+		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		l.clip_text = true
+		h.add_child(l)
+		var port := int(s.get("port", Net.DEFAULT_PORT))
+		var target_ip: String = ip
+		h.add_child(UIKit.button("JOIN", func() -> void:
+			if Net.join(target_ip, port):
+				_refresh_section(), Vector2(140, 44)))
+
+
+func _build_chat(v: VBoxContainer) -> void:
+	v.add_child(UIKit.label("CHAT", 16, UIKit.TEXT, true))
+	var sc := ScrollContainer.new()
+	sc.custom_minimum_size = Vector2(0, 130)
+	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	v.add_child(sc)
+	_chat_box = VBoxContainer.new()
+	_chat_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sc.add_child(_chat_box)
+	for e in Net.chat_log:
+		_add_chat_line(e[0], e[1], e[2])
+	var h := HBoxContainer.new()
+	v.add_child(h)
+	var edit := LineEdit.new()
+	edit.placeholder_text = tr("Type a message…")
+	edit.max_length = 120
+	edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	edit.custom_minimum_size = Vector2(0, 44)
+	h.add_child(edit)
+	var send := func() -> void:
+		Net.send_chat(edit.text)
+		edit.text = ""
+	edit.text_submitted.connect(func(_t: String) -> void: send.call())
+	h.add_child(UIKit.button("SEND", send, Vector2(120, 44)))
+	if not Net.chat_received.is_connected(_on_chat):
+		Net.chat_received.connect(_on_chat)
+
+
+func _add_chat_line(sender: String, text: String, c: Color) -> void:
+	if _chat_box == null or not is_instance_valid(_chat_box):
+		return
+	var l := UIKit.label("%s: %s" % [sender, text], 15, c)
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_chat_box.add_child(l)
+	while _chat_box.get_child_count() > 30:
+		_chat_box.get_child(0).free()
+	var sc := _chat_box.get_parent() as ScrollContainer
+	if sc:
+		await get_tree().process_frame
+		if is_instance_valid(sc):
+			sc.scroll_vertical = int(sc.get_v_scroll_bar().max_value)
+
+
+func _on_chat(sender: String, text: String, c: Color) -> void:
+	_add_chat_line(sender, text, c)
 
 
 func _fill_lobby() -> void:
@@ -720,6 +861,9 @@ func _build_characters(v: VBoxContainer) -> void:
 			_update_summary()
 			_refresh_section(), Vector2(430, 130)))
 	v.add_child(UIKit.label("All characters have identical abilities — the choice is cosmetic.", 15, UIKit.MUTED))
+	var cl := UIKit.button("CUSTOMIZE LOOK", show_section.bind("CUSTOMIZE LOOK"), Vector2(0, 52))
+	cl.add_theme_stylebox_override("normal", UIKit.box(Color(0.06, 0.42, 0.58, 0.95), 8, 2, UIKit.ACCENT, 18))
+	v.add_child(cl)
 	# Accent trims unlocked by level
 	v.add_child(UIKit.label(tr("ACCENT TRIM  —  your level: %d") % Stats.level(), 18, UIKit.TEXT, true))
 	var tg := _grid(v, 5)
@@ -740,9 +884,61 @@ func _build_characters(v: VBoxContainer) -> void:
 	v.add_child(UIKit.button("CONTINUE TO PLAY", show_section.bind("PLAY"), Vector2(0, 54)))
 
 
+# ---------------------------------------------------------------- CUSTOMIZE LOOK
+func _build_customize(v: VBoxContainer) -> void:
+	var intro := UIKit.label("Headgear, suit colours, visor glow, chest emblem and skin tone. Team colours stay the same so everyone can tell the teams apart.", 16, UIKit.MUTED)
+	intro.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	intro.custom_minimum_size = Vector2(860, 0)
+	v.add_child(intro)
+	var rows := [
+		["HEADGEAR", "head", CharacterModel.HEADGEAR, -1],
+		["SUIT", "suit", CharacterModel.SUITS.map(func(x): return x.name), 0],
+		["VISOR / GOGGLES GLOW", "visor", CharacterModel.VISORS.map(func(x): return x.name), 0],
+		["CHEST EMBLEM", "emblem", CharacterModel.EMBLEMS, 0],
+		["SKIN TONE", "skin", CharacterModel.SKIN_NAMES, 0],
+	]
+	for r in rows:
+		var key: String = r[1]
+		var names: Array = r[2]
+		var offset: int = r[3]
+		var h := HBoxContainer.new()
+		h.add_theme_constant_override("separation", 10)
+		v.add_child(h)
+		var l := UIKit.label(r[0], 18, UIKit.TEXT, true)
+		l.custom_minimum_size = Vector2(380, 0)
+		h.add_child(l)
+		var val := UIKit.label(tr(String(names[int(Game.look[key]) - offset])), 18, UIKit.ACCENT, true)
+		val.custom_minimum_size = Vector2(300, 0)
+		val.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		var step := func(d: int) -> void:
+			var n := names.size()
+			var idx := posmod(int(Game.look[key]) - offset + d, n)
+			Game.look[key] = idx + offset
+			val.text = tr(String(names[idx]))
+			Game.save_selection()
+			_refresh_characters()
+		h.add_child(UIKit.button("◀", step.bind(-1), Vector2(56, 48)))
+		h.add_child(val)
+		h.add_child(UIKit.button("▶", step.bind(1), Vector2(56, 48)))
+	var bh := HBoxContainer.new()
+	bh.add_theme_constant_override("separation", 12)
+	v.add_child(bh)
+	bh.add_child(UIKit.button("RANDOMIZE", func() -> void:
+		Game.look = CharacterModel.random_look()
+		Game.save_selection()
+		_refresh_characters()
+		_refresh_section(), Vector2(240, 52)))
+	bh.add_child(UIKit.button("RESET LOOK", func() -> void:
+		Game.look = CharacterModel.default_look()
+		Game.save_selection()
+		_refresh_characters()
+		_refresh_section(), Vector2(240, 52)))
+	bh.add_child(UIKit.button("BACK TO CHARACTER", show_section.bind("CHARACTER"), Vector2(330, 52)))
+
+
 # ---------------------------------------------------------------- MAPS
 func _build_maps(v: VBoxContainer) -> void:
-	v.add_child(UIKit.label("Four handcrafted arenas with their own layout and lighting.", 18, UIKit.MUTED))
+	v.add_child(UIKit.label("Five handcrafted arenas with their own layout and lighting.", 18, UIKit.MUTED))
 	var g := _grid(v, 2)
 	for i in Game.MAPS.size():
 		var mp: Dictionary = Game.MAPS[i]

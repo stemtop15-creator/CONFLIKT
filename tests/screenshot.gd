@@ -18,6 +18,8 @@ func _ready() -> void:
 			await _shot_map(i)
 	if what == "new":
 		await _shot_new()
+	if what == "v3":
+		await _shot_v3()
 	if what.begins_with("map") and what != "maps":
 		await _shot_map(int(what.substr(3)))
 	get_tree().quit()
@@ -131,4 +133,41 @@ func _shot_new() -> void:
 	await _save("ru_night_rain_tps")
 	g.queue_free()
 	Settings.data.rules = Settings._defaults().rules
+	Settings.data.gameplay.language = "en"
+
+
+## Appearance editor, home screen with daily challenges, Harbor + Capture the Flag.
+func _shot_v3() -> void:
+	Settings.data.gameplay.language = "ru"
+	Settings.apply_ui()
+	Game.look = {"head": 2, "suit": 3, "visor": 1, "emblem": 1, "skin": 0}
+	var menu: Node = load(Game.MENU_SCENE).instantiate()
+	add_child(menu)
+	await _wait(40)
+	await _save("v3_menu_home")
+	menu.show_section("CUSTOMIZE LOOK")
+	await _wait(30)
+	await _save("v3_customize")
+	menu.queue_free()
+	await _wait(3)
+	Game.map_index = 4
+	Game.mode = 4
+	Game.team_size = 5
+	Game.duration_override = 300.0
+	var g: Node = load(Game.GAME_SCENE).instantiate()
+	add_child(g)
+	await _wait(300)
+	g.player.cam_mode = 1
+	await _wait(20)
+	await _save("v3_harbor_ctf")
+	# overview from above the cranes
+	var cam := Camera3D.new()
+	g.add_child(cam)
+	cam.global_position = Vector3(-40, 30, 60)
+	cam.look_at(Vector3(0, 0, -20))
+	cam.make_current()
+	g.hud.visible = false
+	await _wait(10)
+	await _save("v3_harbor_overview")
+	g.queue_free()
 	Settings.data.gameplay.language = "en"

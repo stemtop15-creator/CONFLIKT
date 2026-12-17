@@ -30,8 +30,21 @@ func _ready() -> void:
 	if role == "host":
 		Net.host(7777)
 	else:
-		await get_tree().create_timer(1.5).timeout
-		Net.join("127.0.0.1", 7777)
+		# Find the host through LAN discovery first.
+		Net.start_discovery()
+		var waited := 0.0
+		while Net.servers.is_empty() and waited < 6.0:
+			await get_tree().create_timer(0.25).timeout
+			waited += 0.25
+		res["discovered"] = Net.servers.size()
+		var ip := "127.0.0.1"
+		if not Net.servers.is_empty():
+			ip = Net.servers.keys()[0]
+			res["discovered_name"] = String(Net.servers[ip].get("name", ""))
+		Net.stop_discovery()
+		Net.join(ip, 7777)
+	Net.chat_received.connect(func(sender: String, text: String, _c: Color) -> void:
+		res["chat_" + role] = res.get("chat_" + role, []) + ["%s:%s" % [sender, text]])
 
 
 func _process(delta: float) -> void:
@@ -57,7 +70,8 @@ func _host_step() -> void:
 		"start":
 			if Net.players.size() >= 2:
 				res["lobby_players"] = Net.players.size()
-				Game.mode = 1
+				Net.send_chat("hello from host")
+				Game.mode = int(OS.get_environment("NET_MODE")) if OS.get_environment("NET_MODE") != "" else 1
 				Game.map_index = 0
 				Game.team_size = 2
 				Game.difficulty = 1
@@ -98,6 +112,7 @@ func _client_step() -> void:
 		"start":
 			if Net.players.size() >= 2:
 				res["client_in_lobby"] = true
+				Net.send_chat("hi from client")
 				phase = "loading"
 		"loading":
 			g = _game()

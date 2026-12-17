@@ -108,6 +108,12 @@ func show_results(p_match: Node) -> void:
 	row.add_child(buttons.play_again)
 	row.add_child(buttons.change_map)
 	row.add_child(buttons.main_menu)
+	if m.recorder and m.recorder.times.size() > 20:
+		var row2 := HBoxContainer.new()
+		row2.alignment = BoxContainer.ALIGNMENT_CENTER
+		v.add_child(row2)
+		buttons.replay = UIKit.button("WATCH REPLAY", func() -> void: m.watch_replay(), Vector2(320, 46))
+		row2.add_child(buttons.replay)
 	if not Input.get_connected_joypads().is_empty():
 		buttons.play_again.grab_focus.call_deferred()
 	# Entrance animation
@@ -157,9 +163,12 @@ func _build_xp(v: VBoxContainer) -> void:
 			Audio.play("objective"))
 	t.tween_property(bar, "value", float(after.into), 0.7)
 	if int(xr.new_level) > int(xr.old_level):
+		Audio.voice("level_up")
 		var up := UIKit.label(tr("LEVEL UP!  %d  >  %d") % [int(xr.old_level), int(xr.new_level)], 22, Color(0.5, 1.0, 0.6), true)
 		bv.add_child(up)
 	for u in xr.unlocked:
 		bv.add_child(UIKit.label(tr("UNLOCKED: %s TRIM  (CHARACTER menu)") % u, 18, UIKit.ACCENT, true))
 	for id in m.achievements_new:
 		bv.add_child(UIKit.label(tr("ACHIEVEMENT: %s") % Game.achievement_name(id), 18, UIKit.GOLD, true))
+	for d in m.daily_new:
+		bv.add_child(UIKit.label(tr("DAILY CHALLENGE: %s  +%d XP") % [DailyChallenges.text(d.id), int(d.xp)], 17, Color(0.4, 1.0, 0.6), true))

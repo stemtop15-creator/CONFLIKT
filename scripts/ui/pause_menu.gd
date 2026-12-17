@@ -37,6 +37,7 @@ func setup(p_match: Node) -> void:
 	_main.add_child(UIKit.spacer(8))
 	_main.add_child(UIKit.button("RESUME", close))
 	_main.add_child(UIKit.button("SETTINGS", _show_settings))
+	_main.add_child(UIKit.button("PHOTO MODE", func() -> void: m.open_photo_mode()))
 	if not Net.is_online:
 		_main.add_child(UIKit.button("RESTART MATCH", func() -> void: m.restart()))
 		_main.add_child(UIKit.button("MAIN MENU", func() -> void: Game.go_to_menu()))
@@ -56,7 +57,7 @@ func setup(p_match: Node) -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("pause"):
-		if m.state == "ended" or Scenes.is_busy():
+		if m.state == "ended" or Scenes.is_busy() or m.photo or (m.replay and m.replay.mode == "full"):
 			return
 		if _settings_holder.visible:
 			if not _settings.is_rebinding():

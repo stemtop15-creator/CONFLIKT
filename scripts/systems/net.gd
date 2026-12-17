@@ -20,6 +20,19 @@ var players: Dictionary = {}
 var match_config: Dictionary = {}
 
 
+## LAN discovery: the host broadcasts a small beacon, the multiplayer menu
+## listens for it and lists the games found in the local network.
+const DISCOVERY_PORT := 7778
+signal servers_changed
+signal chat_received(sender: String, text: String, color: Color)
+
+var servers: Dictionary = {}          # ip -> {name, players, mode, map, state, port, seen}
+var chat_log: Array = []              # [sender, text, color]
+var _beacon: PacketPeerUDP
+var _beacon_timer := 0.0
+var _listener: PacketPeerUDP
+
+
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	multiplayer.peer_connected.connect(_on_peer_connected)
@@ -34,7 +47,7 @@ func my_id() -> int:
 
 
 func my_info() -> Dictionary:
-	return {"name": my_name.substr(0, 16), "team": Game.player_team, "character": Game.character, "trim": Game.trim}
+	return {"name": my_name.substr(0, 16), "team": Game.player_team, "character": Game.character, "trim": Game.trim, "look": Game.look}
 
 
 # ---------------------------------------------------------------- host / join / leave
@@ -91,6 +104,7 @@ func leave() -> void:
 	is_online = false
 	is_host = false
 	players = {}
+	chat_log.clear()
 	lobby_changed.emit()
 
 
@@ -211,3 +225,113 @@ func back_to_lobby() -> void:
 @rpc("authority", "call_local", "reliable")
 func _to_lobby() -> void:
 	Game.go_to_menu("multiplayer")
+
+
+# ---------------------------------------------------------------- LAN discovery
+func _process(delta: float) -> void:
+	if is_online and is_host and available():
+		_beacon_timer -= delta
+		if _beacon_timer <= 0.0:
+			_beacon_timer = 1.0
+			_send_beacon()
+	if _listener:
+		var changed := false
+		while _listener.get_available_packet_count() > 0:
+			var pkt := _listener.get_packet()
+			var ip := _listener.get_packet_ip()
+			var info = JSON.parse_string(pkt.get_string_from_utf8())
+			if typeof(info) != TYPE_DICTIONARY or info.get("game", "") != "CONFLICT":
+				continue
+			if ip == "" or (is_online and is_host and int(info.get("id", 0)) == _host_token):
+				continue
+			info["seen"] = Time.get_ticks_msec()
+			var dup := false
+			for other in servers.keys():
+				if other != ip and int(servers[other].get("id", -1)) == int(info.get("id", -2)):
+					servers[other].seen = info.seen   # same host heard on another address
+					dup = true
+			if dup:
+				continue
+			if not servers.has(ip):
+				changed = true
+			servers[ip] = info
+		for ip in servers.keys():
+			if Time.get_ticks_msec() - int(servers[ip].seen) > 4000:
+				servers.erase(ip)
+				changed = true
+		if changed:
+			servers_changed.emit()
+
+
+var _host_token := randi()
+
+
+func _send_beacon() -> void:
+	if _beacon == null:
+		_beacon = PacketPeerUDP.new()
+		_beacon.set_broadcast_enabled(true)
+	var cs := get_tree().current_scene
+	var in_match: bool = cs != null and cs.scene_file_path == Game.GAME_SCENE
+	var info := {
+		"game": "CONFLICT", "id": _host_token, "name": my_name.substr(0, 16), "players": players.size(),
+		"mode": Game.get_mode().name, "map": Game.get_map().name, "state": "playing" if in_match else "lobby",
+		"port": DEFAULT_PORT,
+	}
+	var bytes := JSON.stringify(info).to_utf8_buffer()
+	for addr in ["255.255.255.255", "127.0.0.1"]:
+		_beacon.set_dest_address(addr, DISCOVERY_PORT)
+		_beacon.put_packet(bytes)
+
+
+func start_discovery() -> bool:
+	if not available():
+		return false
+	if _listener:
+		return true
+	_listener = PacketPeerUDP.new()
+	var err := _listener.bind(DISCOVERY_PORT, "*")
+	if err != OK:
+		_listener = null
+		return false
+	servers.clear()
+	return true
+
+
+func stop_discovery() -> void:
+	if _listener:
+		_listener.close()
+		_listener = null
+	servers.clear()
+
+
+# ---------------------------------------------------------------- chat
+func send_chat(text: String) -> void:
+	text = text.strip_edges().substr(0, 120)
+	if text == "" or not is_online:
+		return
+	if is_host:
+		_chat_from(1, text)
+	else:
+		_chat_request.rpc_id(1, text)
+
+
+@rpc("any_peer", "reliable")
+func _chat_request(text: String) -> void:
+	if is_host:
+		_chat_from(multiplayer.get_remote_sender_id(), text)
+
+
+func _chat_from(id: int, text: String) -> void:
+	var info: Dictionary = players.get(id, {})
+	var sender := String(info.get("name", "Player"))
+	var team := int(info.get("team", 0))
+	_chat_msg.rpc(sender, text.strip_edges().substr(0, 120), team)
+
+
+@rpc("authority", "call_local", "reliable")
+func _chat_msg(sender: String, text: String, team: int) -> void:
+	var c: Color = Game.team_color(team).lightened(0.35)
+	chat_log.append([sender, text, c])
+	if chat_log.size() > 40:
+		chat_log.pop_front()
+	chat_received.emit(sender, text, c)

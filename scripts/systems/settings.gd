@@ -13,7 +13,7 @@ const SHADOW_NAMES := ["OFF", "LOW", "MEDIUM", "HIGH"]
 const CAMERA_NAMES := ["FIRST PERSON", "THIRD PERSON"]
 const BASE_SENSITIVITY := 0.0022
 
-const ACTION_ORDER := ["move_forward", "move_back", "move_left", "move_right", "sprint", "jump", "crouch", "tag", "reload", "weapon_1", "weapon_2", "weapon_3", "weapon_next", "weapon_prev", "order_attack", "order_defend", "order_follow", "toggle_camera", "scoreboard", "pause"]
+const ACTION_ORDER := ["move_forward", "move_back", "move_left", "move_right", "sprint", "jump", "crouch", "tag", "reload", "weapon_1", "weapon_2", "weapon_3", "weapon_next", "weapon_prev", "order_attack", "order_defend", "order_follow", "toggle_camera", "scoreboard", "chat", "pause"]
 const ACTION_LABELS := {
 	"move_forward": "Move Forward",
 	"move_back": "Move Back",
@@ -29,6 +29,7 @@ const ACTION_LABELS := {
 	"weapon_3": "Weapon 3: Rail Lance",
 	"toggle_camera": "Toggle Camera (FPS/TPS)",
 	"scoreboard": "Scoreboard (hold)",
+	"chat": "Chat (online)",
 	"weapon_next": "Next weapon",
 	"weapon_prev": "Previous weapon",
 	"order_attack": "Order bots: ATTACK aimed point",
@@ -51,6 +52,7 @@ const DEFAULT_BINDINGS := {
 	"weapon_3": {"type": "key", "code": KEY_3},
 	"toggle_camera": {"type": "key", "code": KEY_V},
 	"scoreboard": {"type": "key", "code": KEY_TAB},
+	"chat": {"type": "key", "code": KEY_T},
 	"weapon_next": {"type": "mouse", "code": MOUSE_BUTTON_WHEEL_DOWN},
 	"weapon_prev": {"type": "mouse", "code": MOUSE_BUTTON_WHEEL_UP},
 	"order_attack": {"type": "key", "code": KEY_4},
@@ -76,12 +78,12 @@ func _ready() -> void:
 func _defaults() -> Dictionary:
 	return {
 		"graphics": {"resolution": 3, "fullscreen": true, "quality": 2, "shadows": 2, "vsync": true},
-		"audio": {"master": 0.8, "music": 0.55, "sfx": 0.8},
+		"audio": {"master": 0.8, "music": 0.55, "sfx": 0.8, "voice": 0.9, "announcer": true},
 		"controls": {"sensitivity": 1.0, "invert_y": false, "bindings": DEFAULT_BINDINGS.duplicate(true)},
 		"gameplay": {"camera": 1, "difficulty": 1, "team_size": 5, "show_names": true, "language": "en",
-			"colorblind": false, "show_fps": false, "ui_scale": 1.0, "pad_sensitivity": 1.0, "vibration": true},
+			"colorblind": false, "show_fps": false, "ui_scale": 1.0, "pad_sensitivity": 1.0, "vibration": true, "killcam": true},
 		"rules": {"time": 0, "target": 0, "weapons": 0, "pickups": true, "respawn": 1, "time_of_day": 0, "weather": 0},
-		"last": {"mode": 0, "map": 0, "team": 0, "character": 0, "trim": 0},
+		"last": {"mode": 0, "map": 0, "team": 0, "character": 0, "trim": 0, "head": -1, "suit": 0, "visor": 0, "emblem": 0, "skin": 0},
 	}
 
 
@@ -311,6 +313,7 @@ func apply_audio() -> void:
 	_set_bus("Master", data.audio.master)
 	_set_bus("Music", data.audio.music)
 	_set_bus("SFX", data.audio.sfx)
+	_set_bus("Voice", data.audio.voice)
 
 
 func _set_bus(bus_name: String, linear: float) -> void:

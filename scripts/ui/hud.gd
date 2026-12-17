@@ -92,6 +92,81 @@ func setup(p_match: Node) -> void:
 	root.add_child(_fps)
 	m.player.camera_mode_changed.connect(_on_cam_mode)
 	_on_cam_mode(m.player.cam_mode)
+	_build_chat()
+
+
+# ----------------------------------------------------------------- chat (online)
+var _chat_lines: VBoxContainer
+var _chat_edit: LineEdit
+var chat_open := false
+
+
+func _build_chat() -> void:
+	_chat_lines = VBoxContainer.new()
+	_chat_lines.position = Vector2(28, 640)
+	_chat_lines.custom_minimum_size = Vector2(560, 0)
+	_chat_lines.add_theme_constant_override("separation", 2)
+	_chat_lines.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(_chat_lines)
+	_chat_edit = LineEdit.new()
+	_chat_edit.position = Vector2(28, 880)
+	_chat_edit.size = Vector2(560, 40)
+	_chat_edit.max_length = 120
+	_chat_edit.placeholder_text = tr("Message to everyone — Enter to send, Esc to cancel")
+	_chat_edit.visible = false
+	_chat_edit.text_submitted.connect(func(t: String) -> void:
+		Net.send_chat(t)
+		close_chat())
+	root.add_child(_chat_edit)
+	if not Net.chat_received.is_connected(_on_chat):
+		Net.chat_received.connect(_on_chat)
+
+
+func _on_chat(sender: String, text: String, c: Color) -> void:
+	if _chat_lines == null or not is_instance_valid(_chat_lines):
+		return
+	var l := UIKit.label("%s: %s" % [sender, text], 16, c, true)
+	l.add_theme_constant_override("outline_size", 6)
+	l.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8))
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.custom_minimum_size = Vector2(560, 0)
+	_chat_lines.add_child(l)
+	while _chat_lines.get_child_count() > 6:
+		_chat_lines.get_child(0).free()
+	var tw := l.create_tween()
+	tw.tween_interval(9.0)
+	tw.tween_property(l, "modulate:a", 0.0, 1.0)
+	tw.tween_callback(l.queue_free)
+	Audio.play("click", -6.0)
+
+
+func open_chat() -> void:
+	chat_open = true
+	_chat_edit.visible = true
+	_chat_edit.text = ""
+	_chat_edit.grab_focus()
+	m.player.input_enabled = false
+
+
+func close_chat() -> void:
+	chat_open = false
+	_chat_edit.visible = false
+	_chat_edit.release_focus()
+	if m.state != "ended":
+		m.player.input_enabled = true
+
+
+func _input(event: InputEvent) -> void:
+	if not Net.is_online or m == null or m.player == null:
+		return
+	if chat_open:
+		if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
+			close_chat()
+			get_viewport().set_input_as_handled()
+		return
+	if event.is_action_pressed("chat") and m.state in ["playing", "countdown", "ended"] and not m.pause_menu.is_open():
+		open_chat()
+		get_viewport().set_input_as_handled()
 
 
 # ----------------------------------------------------------------- layout
@@ -189,7 +264,7 @@ func _make_item(it: Dictionary) -> Dictionary:
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(l)
 	var bar := ProgressBar.new()
-	bar.custom_minimum_size = Vector2(300 if m.mode.mode_id == "training" else (120 if m.mode.mode_id == "objective_race" else 64), 8)
+	bar.custom_minimum_size = Vector2(float(it.get("width", 300 if m.mode.mode_id == "training" else (120 if m.mode.mode_id == "objective_race" else 64))), 8)
 	bar.show_percentage = false
 	bar.max_value = 1.0
 	bar.step = 0.0
@@ -553,7 +628,7 @@ func on_player_tagged_someone(target: Actor) -> void:
 
 func _points_for_tag() -> String:
 	match m.mode.mode_id:
-		"capture_point", "objective_race": return "2"
+		"capture_point", "objective_race", "ctf", "koth": return "2"
 	return "1"
 
 
@@ -618,18 +693,19 @@ func announce(text: String, c: Color) -> void:
 
 
 ## Achievement toast (slides in at the top).
-func achievement(name: String) -> void:
+func achievement(name: String, header := "ACHIEVEMENT UNLOCKED", col := UIKit.GOLD) -> void:
 	var p := UIKit.panel(Color(0.08, 0.07, 0.02, 0.92), 10, 16)
-	p.add_theme_stylebox_override("panel", UIKit.box(Color(0.1, 0.08, 0.02, 0.94), 10, 2, UIKit.GOLD, 16))
+	p.add_theme_stylebox_override("panel", UIKit.box(Color(0.1, 0.08, 0.02, 0.94) if col == UIKit.GOLD else Color(0.02, 0.08, 0.06, 0.94), 10, 2, col, 16))
 	p.set_anchors_preset(Control.PRESET_CENTER_TOP)
 	p.position = Vector2(-220, 290)
 	p.custom_minimum_size = Vector2(440, 0)
 	var v := VBoxContainer.new()
 	p.add_child(v)
-	var t := UIKit.label("ACHIEVEMENT UNLOCKED", 14, UIKit.GOLD, true)
+	var t := UIKit.label(header, 14, col, true)
 	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(t)
-	var n := UIKit.label(name, 26, Color.WHITE, true)
+	var n := UIKit.label(name, 26 if name.length() < 34 else 18, Color.WHITE, true)
+	n.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	n.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(n)
 	root.add_child(p)

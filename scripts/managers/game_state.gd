@@ -26,6 +26,16 @@ const MODES := [
 		"desc": "No teams, no allies. Everyone tags everyone. One shared leaderboard.",
 		"rules": "First to reach the target tag count wins, otherwise the leader at time-out wins.",
 	},
+	{
+		"id": "ctf", "name": "CAPTURE THE FLAG",
+		"desc": "Steal the enemy flag from their base and carry it to yours. Protect your own flag.",
+		"rules": "Your flag must be at home to score. Tagging the carrier drops the flag. First to 3 captures wins.",
+	},
+	{
+		"id": "koth", "name": "KING OF THE HILL",
+		"desc": "One zone — the hill. Hold it alone to earn a point every second. It moves every minute.",
+		"rules": "Only uncontested teams score. First team to 100 points wins, otherwise the leader at time-out.",
+	},
 ]
 
 const MAPS := [
@@ -48,6 +58,11 @@ const MAPS := [
 		"id": "base", "name": "BASE", "scene": "res://scenes/maps/training_base.tscn",
 		"desc": "A sports training campus with an obstacle course, track and observation tower.",
 		"colors": [Color(0.4, 0.7, 0.35), Color(0.9, 0.9, 0.95)],
+	},
+	{
+		"id": "harbor", "name": "HARBOR", "scene": "res://scenes/maps/harbor.tscn",
+		"desc": "A container port at dusk: gantry cranes, a cargo ship, a warehouse and a container maze.",
+		"colors": [Color(0.2, 0.45, 0.62), Color(0.98, 0.65, 0.2)],
 	},
 ]
 
@@ -92,6 +107,8 @@ var character := 0
 var team_size := 5
 var difficulty := 1
 var trim := 0
+## Appearance editor choices (see CharacterModel.HEADGEAR / SUITS / VISORS / EMBLEMS / SKINS).
+var look: Dictionary = {"head": -1, "suit": 0, "visor": 0, "emblem": 0, "skin": 0}
 ## True while the TRAINING tutorial is running.
 var training := false
 ## Set by the results screen ("CHANGE MAP") so the menu opens a given panel.
@@ -114,13 +131,21 @@ func _load_from_settings() -> void:
 	player_team = clampi(last.team, 0, 1)
 	character = clampi(last.character, 0, 3)
 	trim = clampi(int(last.get("trim", 0)), 0, TRIMS.size() - 1)
+	look = {
+		"head": clampi(int(last.get("head", -1)), -1, CharacterModel.HEADGEAR.size() - 2),
+		"suit": clampi(int(last.get("suit", 0)), 0, CharacterModel.SUITS.size() - 1),
+		"visor": clampi(int(last.get("visor", 0)), 0, CharacterModel.VISORS.size() - 1),
+		"emblem": clampi(int(last.get("emblem", 0)), 0, CharacterModel.EMBLEMS.size() - 1),
+		"skin": clampi(int(last.get("skin", 0)), 0, CharacterModel.SKINS.size() - 1),
+	}
 	team_size = Settings.get_v("gameplay", "team_size")
 	difficulty = Settings.get_v("gameplay", "difficulty")
 
 
 ## Persists the current selection so it is restored next time the game starts.
 func save_selection() -> void:
-	Settings.data.last = {"mode": mode, "map": map_index, "team": player_team, "character": character, "trim": trim}
+	Settings.data.last = {"mode": mode, "map": map_index, "team": player_team, "character": character, "trim": trim,
+		"head": int(look.head), "suit": int(look.suit), "visor": int(look.visor), "emblem": int(look.emblem), "skin": int(look.skin)}
 	Settings.data.gameplay.team_size = team_size
 	Settings.data.gameplay.difficulty = difficulty
 	Settings.save_settings()
@@ -132,13 +157,15 @@ const ACHIEVEMENTS := [
 	{"id": "sharpshooter", "name": "SHARPSHOOTER", "desc": "Tag out with the Rail Lance from 40+ m."},
 	{"id": "flawless", "name": "FLAWLESS", "desc": "Win a match without being tagged (3+ tags)."},
 	{"id": "win_hard", "name": "HARD CORE", "desc": "Win a match against HARD bots."},
-	{"id": "all_modes", "name": "ALL-ROUNDER", "desc": "Win in all four game modes."},
+	{"id": "all_modes", "name": "ALL-ROUNDER", "desc": "Win in four different game modes."},
 	{"id": "all_maps", "name": "TOURIST", "desc": "Play a match on every map."},
 	{"id": "trainee", "name": "GRADUATE", "desc": "Complete the training."},
 	{"id": "capturer", "name": "ZONE MASTER", "desc": "Capture 10 zones or objectives in total."},
 	{"id": "collector", "name": "COLLECTOR", "desc": "Pick up 25 bonuses in total."},
 	{"id": "storm", "name": "STORM CHASER", "desc": "Win a match in the rain."},
 	{"id": "marathon", "name": "MARATHON", "desc": "Play 10 matches."},
+	{"id": "flag_runner", "name": "FLAG RUNNER", "desc": "Capture the enemy flag yourself."},
+	{"id": "king", "name": "KING OF THE HILL", "desc": "Win a King of the Hill match."},
 	{"id": "level5", "name": "RISING STAR", "desc": "Reach level 5."},
 	{"id": "level10", "name": "ELITE", "desc": "Reach level 10."},
 ]

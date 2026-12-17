@@ -79,6 +79,7 @@ func tick(delta: float) -> void:
 				if t == m.player.team:
 					Audio.play("objective", -2.0)
 				m.announce(tr("%s COLLECTED A DATA CORE (%d/%d)") % [Game.TEAM_SHORT[t], cores_count[t], CORES_NEEDED], Game.team_color(t))
+				m.voice_event({t: "core_collected"})
 				if cores_count[t] >= CORES_NEEDED:
 					stage[t] = 1
 					m.announce(tr("%s: ACTIVATE THE RELAY!") % Game.TEAM_SHORT[t], Game.team_color(t))
@@ -107,6 +108,7 @@ func _zone_stage(z: CaptureZone, needed_stage: int, progress: Array, total: floa
 			Audio.play("capture" if t == m.player.team else "zone_lost", -2.0)
 			if needed_stage == 1:
 				m.announce(tr("%s ACTIVATED THE RELAY — HOLD THE UPLINK!") % Game.TEAM_SHORT[t], Game.team_color(t))
+				m.voice_event({t: "zone_captured", 1 - t: "zone_lost"})
 			else:
 				m.announce(tr("%s UPLINK COMPLETE!") % Game.TEAM_SHORT[t], Game.team_color(t))
 

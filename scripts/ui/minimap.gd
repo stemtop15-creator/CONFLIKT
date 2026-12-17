@@ -91,6 +91,14 @@ func _draw() -> void:
 				var zp2 := _to_map(z.global_position)
 				draw_arc(zp2, z.radius / _bounds.size.x * SIZE, 0, TAU, 16, Color(1, 0.85, 0.4), 1.5)
 				draw_string(font, zp2 + Vector2(-4, 5), "R" if z == mode.relay else "U", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color.WHITE)
+	if "flags" in mode:
+		for f in mode.flags:
+			var fc: Color = Game.team_color(f.team)
+			var hp := _to_map(f.home)
+			draw_arc(hp, 6.0, 0, TAU, 16, fc, 1.5)
+			var fp := _to_map(f.global_position)
+			draw_line(fp, fp + Vector2(0, -10), Color.WHITE, 1.5)
+			draw_colored_polygon(PackedVector2Array([fp + Vector2(0, -10), fp + Vector2(8, -7), fp + Vector2(0, -4)]), fc)
 	# Team order marker
 	if not m.team_order.is_empty() and m.team_order.type != "follow":
 		var op := _to_map(m.team_order.pos)

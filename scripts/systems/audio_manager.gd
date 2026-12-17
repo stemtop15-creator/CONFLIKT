@@ -15,12 +15,21 @@ var _ambience: AudioStreamPlayer
 var _music_id := ""
 var _pending_music: Dictionary = {}
 var _mutex := Mutex.new()
+var _voice: AudioStreamPlayer
+var _voice_queue: Array[String] = []
+var _voice_last: Dictionary = {}
+var voice_log: Array[String] = []   # ids played, newest last (used by tests)
 
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_ensure_bus("Music")
 	_ensure_bus("SFX")
+	_ensure_bus("Voice")
+	_voice = AudioStreamPlayer.new()
+	_voice.bus = "Voice"
+	add_child(_voice)
+	_voice.finished.connect(_next_voice)
 	for i in 16:
 		var p := AudioStreamPlayer.new()
 		p.bus = "SFX"
@@ -434,3 +443,50 @@ func _music_track(bpm: float, chords: Array, energetic: bool) -> AudioStreamWAV:
 	for i in n:
 		out[i] += out[(i - d + n) % n] * 0.18
 	return _wav(out, true)
+
+
+# ---------------------------------------------------------------- announcer
+## Plays a pre-recorded announcer line (assets/audio/voice/<lang>/<id>.wav).
+## Lines never overlap: they queue (max 2) unless `urgent` interrupts.
+func voice(id: String, urgent := false) -> void:
+	if not bool(Settings.data.audio.get("announcer", true)):
+		return
+	var now := Time.get_ticks_msec() / 1000.0
+	if now - float(_voice_last.get(id, -99.0)) < 3.0:
+		return
+	_voice_last[id] = now
+	if urgent:
+		_voice_queue.clear()
+		_play_voice(id)
+	elif _voice.playing:
+		if _voice_queue.size() < 2 and not id in _voice_queue:
+			_voice_queue.append(id)
+	else:
+		_play_voice(id)
+
+
+func voice_stream(id: String) -> AudioStream:
+	var lang := "ru" if String(Settings.data.gameplay.get("language", "en")) == "ru" else "en"
+	var key := "voice_%s_%s" % [lang, id]
+	if _cache.has(key):
+		return _cache[key]
+	var path := "res://assets/audio/voice/%s/%s.wav" % [lang, id]
+	var s: AudioStream = load(path) if ResourceLoader.exists(path) else null
+	_cache[key] = s
+	return s
+
+
+func _play_voice(id: String) -> void:
+	var s := voice_stream(id)
+	if s == null:
+		return
+	voice_log.append(id)
+	if voice_log.size() > 50:
+		voice_log.pop_front()
+	_voice.stream = s
+	_voice.play()
+
+
+func _next_voice() -> void:
+	if not _voice_queue.is_empty():
+		_play_voice(_voice_queue.pop_front())

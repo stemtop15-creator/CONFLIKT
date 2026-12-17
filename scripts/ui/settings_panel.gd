@@ -110,6 +110,10 @@ func _audio_tab() -> Control:
 	var sfx := _slider(a.sfx, 0, 1, 0.01, func(x: float) -> void: Settings.set_v("audio", "sfx", x))
 	sfx.drag_ended.connect(func(_c: bool) -> void: Audio.play("tag"))
 	_row(v, "Sound effects", sfx)
+	var vo := _slider(a.voice, 0, 1, 0.01, func(x: float) -> void: Settings.set_v("audio", "voice", x))
+	vo.drag_ended.connect(func(_c: bool) -> void: Audio.voice("fight", true))
+	_row(v, "Announcer voice", vo)
+	_row(v, "Announcer voice lines", _check(a.announcer, func(on: bool) -> void: Settings.set_v("audio", "announcer", on, false)))
 	return v.get_parent()
 
 
@@ -165,6 +169,7 @@ func _gameplay_tab() -> Control:
 	_row(v, "Language", _option(["English", "Русский"], 1 if gp.language == "ru" else 0, func(i: int) -> void:
 		Settings.set_v("gameplay", "language", "ru" if i == 1 else "en")))
 	_row(v, "Colour-blind mode (blue / orange teams)", _check(gp.colorblind, func(on: bool) -> void: Settings.set_v("gameplay", "colorblind", on, false)))
+	_row(v, "Killcam (replay of your tag-out)", _check(bool(gp.get("killcam", true)), func(on: bool) -> void: Settings.set_v("gameplay", "killcam", on, false)))
 	_row(v, "Show FPS counter", _check(gp.show_fps, func(on: bool) -> void: Settings.set_v("gameplay", "show_fps", on, false)))
 	var ui_box := HBoxContainer.new()
 	var ui_val := UIKit.label("%d%%" % int(gp.ui_scale * 100.0), 18, UIKit.ACCENT, true)
