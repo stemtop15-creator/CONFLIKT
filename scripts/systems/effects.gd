@@ -46,6 +46,58 @@ static func beam(parent: Node, from: Vector3, to: Vector3, color: Color) -> void
 
 
 ## Burst of glowing particles.
+## Jagged lightning through the given points (ARC CASTER), fades in ~0.1 s.
+static func lightning(parent: Node, points: Array, color: Color, thickness := 0.4) -> void:
+	if parent == null or not parent.is_inside_tree() or points.size() < 2:
+		return
+	var im := ImmediateMesh.new()
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.albedo_color = color.lightened(0.55)
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	m.vertex_color_use_as_albedo = false
+	var mi := MeshInstance3D.new()
+	mi.mesh = im
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var cam := parent.get_viewport().get_camera_3d()
+	for strand in 2:
+		im.surface_begin(Mesh.PRIMITIVE_TRIANGLES, m)
+		var w := (0.05 if strand == 0 else 0.018) * thickness * 2.5
+		for s in points.size() - 1:
+			var a: Vector3 = points[s]
+			var b: Vector3 = points[s + 1]
+			var segs := maxi(3, int(a.distance_to(b) / 0.6))
+			var prev := a
+			for k in range(1, segs + 1):
+				var t := float(k) / segs
+				var p := a.lerp(b, t)
+				if k < segs:
+					p += Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1)) * 0.22 * (1.0 if strand == 0 else 0.6)
+				var dir := (p - prev).normalized()
+				var view := (cam.global_position - p).normalized() if cam else Vector3.UP
+				var side := dir.cross(view).normalized() * w
+				im.surface_add_vertex(prev - side)
+				im.surface_add_vertex(prev + side)
+				im.surface_add_vertex(p + side)
+				im.surface_add_vertex(prev - side)
+				im.surface_add_vertex(p + side)
+				im.surface_add_vertex(p - side)
+				prev = p
+		im.surface_end()
+	parent.add_child(mi)
+	var light := OmniLight3D.new()
+	light.light_color = color.lightened(0.4)
+	light.light_energy = 2.0
+	light.omni_range = 4.0
+	mi.add_child(light)
+	light.global_position = points[points.size() - 1]
+	var tw := mi.create_tween()
+	tw.tween_property(m, "albedo_color:a", 0.0, 0.12)
+	tw.parallel().tween_property(light, "light_energy", 0.0, 0.12)
+	tw.tween_callback(mi.queue_free)
+
+
 static func burst(parent: Node, pos: Vector3, color: Color, amount := 28, speed := 5.0) -> void:
 	if parent == null or not parent.is_inside_tree():
 		return

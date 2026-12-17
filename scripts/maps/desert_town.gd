@@ -141,6 +141,9 @@ func build() -> void:
 	roam([Vector3(20, 0, 0), Vector3(-20, 0, 0), Vector3(0, 0, -45), Vector3(0, 0, 45), Vector3(20, 0, -18),
 		Vector3(-20, 0, 18), Vector3(38, 0, -18), Vector3(-38, 0, 18), Vector3(22, 0, 40), Vector3(-22, 0, -40),
 		Vector3(50, 0, -20), Vector3(-50, 0, 20), Vector3(0, 0, -8), Vector3(0, 0, 8)])
+	dress({"cracks": 35, "sand": Color(0.86, 0.72, 0.5), "sand_count": 35, "stones": 45, "sacks": 10, "litter": 15, "pallets": 3, "cables": false,
+		"flags": [[Vector3(-57, 0, -30), Color(0.85, 0.3, 0.2)], [Vector3(57, 0, 30), Color(0.2, 0.5, 0.75)], [Vector3(-57, 0, 30), Color(0.9, 0.75, 0.3)], [Vector3(57, 0, -30), Color(0.3, 0.6, 0.4)]],
+		"birds": 5, "bird_color": Color(0.22, 0.16, 0.12)})
 
 
 func _adobe(pos: Vector3, size: Vector3, c: Color, seed_i: int) -> void:

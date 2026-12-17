@@ -398,15 +398,21 @@ func fire_at(aim_point: Vector3, extra_spread := 0.0) -> bool:
 	var spread := float(w.spread) + extra_spread + (0.0 if crouching else 0.4)
 	var col := team_color.lightened(0.2)
 	var dirs: Array = []
+	var kind := Weapons.kind(weapon_index)
 	for p in int(w.pellets):
 		var d := Weapons.spread_dir(base_dir, spread)
 		dirs.append(d)
-		if float(w.speed) <= 0.0:
-			_hitscan(muzzle, d, float(w.range), float(w.damage), col)
-		else:
-			var pr := Projectile.new()
-			match_node.add_child(pr)
-			pr.setup(self, muzzle, d, float(w.speed), float(w.range), float(w.damage), col)
+		match kind:
+			"hitscan":
+				_hitscan(muzzle, d, float(w.range), float(w.damage), col)
+			"arc":
+				_arc(muzzle, d, w, col, false)
+			_:
+				var pr := Projectile.new()
+				match_node.add_child(pr)
+				pr.setup(self, muzzle, d, float(w.speed), float(w.range), float(w.damage), col)
+				if kind == "grenade":
+					pr.make_grenade(float(w.gravity), float(w.splash), float(w.fuse))
 	if match_node.net and match_node.net.is_host():
 		match_node.net.broadcast_shot(self, muzzle, dirs)
 	if match_node.recorder:
@@ -425,8 +431,11 @@ func visual_fire(muzzle: Vector3, dirs: Array, weapon_i: int) -> void:
 	if match_node and match_node.recorder:
 		match_node.recorder.add_shot(self, muzzle, dirs, weapon_i)
 	var col := team_color.lightened(0.2)
+	var kind := Weapons.kind(weapon_i)
 	for d in dirs:
-		if float(w.speed) <= 0.0:
+		if kind == "arc":
+			_arc(muzzle, d, w, col, true)
+		elif float(w.speed) <= 0.0:
 			var q := PhysicsRayQueryParameters3D.create(muzzle, muzzle + d * float(w.range), 1 | 2 | 4)
 			q.exclude = [get_rid()]
 			var hit := get_world_3d().direct_space_state.intersect_ray(q)
@@ -439,9 +448,51 @@ func visual_fire(muzzle: Vector3, dirs: Array, weapon_i: int) -> void:
 			pr.visual_only = true
 			match_node.add_child(pr)
 			pr.setup(self, muzzle, d, float(w.speed), float(w.range), 0.0, col)
+			if kind == "grenade":
+				pr.make_grenade(float(w.gravity), float(w.splash), float(w.fuse))
 	Effects.flash(match_node, muzzle, col)
 	Audio.play_at(String(w.sound), muzzle, 0.0 if is_player else -8.0, 40.0)
 	model.recoil = 1.0
+
+
+## ARC CASTER: lightning to the first thing in range; an opponent that is hit
+## passes the arc on to the nearest other opponent within `chain` metres.
+## With visual_only the same path is drawn but no damage is dealt (clients).
+func _arc(from: Vector3, dir: Vector3, w: Dictionary, col: Color, visual_only: bool) -> void:
+	var space := get_world_3d().direct_space_state
+	var q := PhysicsRayQueryParameters3D.create(from, from + dir * float(w.range), ALIVE_MASK)
+	q.exclude = [get_rid()]
+	var hit := space.intersect_ray(q)
+	var pts: Array = [from]
+	if hit.is_empty():
+		# no target: a short crackle in the air
+		pts.append(from + dir * randf_range(2.0, 4.0))
+		Effects.lightning(match_node, pts, col, 0.25)
+		return
+	pts.append(hit.position)
+	var first = hit.collider
+	if first is Actor and is_enemy(first):
+		if not visual_only:
+			match_node.apply_damage(self, first, float(w.damage), hit.position)
+		var best: Actor = null
+		var best_d := float(w.chain)
+		for a in match_node.actors:
+			if a == first or a == self or a.is_out or not is_enemy(a):
+				continue
+			var dd: float = a.get_chest_position().distance_to(first.get_chest_position())
+			if dd < best_d:
+				var q2 := PhysicsRayQueryParameters3D.create(first.get_chest_position(), a.get_chest_position(), 1)
+				if space.intersect_ray(q2).is_empty():
+					best = a
+					best_d = dd
+		if best:
+			pts.append(best.get_chest_position())
+			if not visual_only:
+				match_node.apply_damage(self, best, float(w.damage) * 0.6, best.get_chest_position())
+	elif not visual_only and first is PhysicsProp:
+		first.hit(hit.position, dir, float(w.damage) * 0.3)
+	Effects.lightning(match_node, pts, col, 0.6 if pts.size() > 2 else 0.4)
+	Effects.burst(match_node, pts[pts.size() - 1], col.lightened(0.4), 5, 2.0)
 
 
 func _hitscan(from: Vector3, dir: Vector3, max_range: float, dmg: float, col: Color) -> void:

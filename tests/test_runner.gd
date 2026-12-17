@@ -35,6 +35,7 @@ func _ready() -> void:
 	await _test_voice_replay_photo()
 	await _test_daily_and_look()
 	await _test_weapon_models()
+	await _test_new_weapons_and_rewards()
 	var combos: Array = []
 	if quick:
 		combos = [[0, 0], [1, 1], [2, 2], [3, 3], [4, 4], [4, 5]]
@@ -1023,6 +1024,100 @@ func _test_weapon_models() -> void:
 	check("Rail Lance coils glow when charged", coil != null and (coil.material_override as StandardMaterial3D).emission_energy_multiplier > 1.5)
 	g.queue_free()
 	await frames(5)
+
+
+func _test_new_weapons_and_rewards() -> void:
+	print("\n# Nova Launcher, Arc Caster, medals, weapon skins, rewards menu")
+	var g := await _start_game(3, 0, 3, 120.0)
+	var p: PlayerActor = g.player
+	var enemies: Array = []
+	for a in g.actors:
+		if a.team != p.team:
+			enemies.append(a)
+			a.set_physics_process(false)
+	for a in g.actors:
+		if a is BotActor and a.team == p.team:
+			a.global_position = Vector3(40, 0.2, 40)
+			a.set_physics_process(false)
+	var e1: Actor = enemies[0]
+	var e2: Actor = enemies[1]
+	var fwd := p.get_forward()
+	var right := Vector3(-fwd.z, 0, fwd.x)
+	e1.global_position = p.global_position + fwd * 7.0
+	e2.global_position = p.global_position + fwd * 7.0 + right * 1.6
+	enemies[2].global_position = Vector3(-40, 0.2, -40)
+	for e in [e1, e2]:
+		e.shield_time = 0.0
+		e.hp = 100.0
+	await frames(5)
+	p.select_weapon(3)
+	await seconds(0.4)
+	p.fire_cooldown = 0.0
+	p.fire_at(e1.global_position + Vector3(0, 0.3, 0))
+	await seconds(1.2)
+	check("Nova grenade hurts the target (energy %.0f)" % e1.hp, e1.hp < 100.0 or e1.is_out)
+	check("Nova splash also hits the neighbour (energy %.0f)" % e2.hp, e2.hp < 100.0 or e2.is_out)
+	await seconds(4.0)
+	for e in [e1, e2]:
+		if e.is_out:
+			e.respawn()
+		e.shield_time = 0.0
+		e.hp = 100.0
+		e.armor = 0.0
+	e1.global_position = p.global_position + fwd * 6.0
+	e2.global_position = p.global_position + fwd * 6.0 + right * 2.0
+	await frames(5)
+	p.select_weapon(4)
+	await seconds(0.4)
+	p.fire_cooldown = 0.0
+	p.fire_at(e1.get_chest_position())
+	await frames(3)
+	check("Arc Caster hits the target (energy %.0f)" % e1.hp, e1.hp < 100.0)
+	check("Arc jumps to a second opponent (energy %.0f)" % e2.hp, e2.hp < 100.0)
+	g.queue_free()
+	await frames(5)
+	# bots pick the new weapons
+	g = await _start_game(0, 0, 5, 60.0)
+	var used := {}
+	for k in 60:
+		await frames(30)
+		for a in g.actors:
+			if a is BotActor:
+				used[a.weapon_index] = true
+	check("Bots use the Nova Launcher and the Arc Caster (%s)" % str(used.keys()), used.has(3) and used.has(4))
+	g.queue_free()
+	await frames(5)
+	# medals and skins
+	var medals := Rewards.evaluate({"is_best": true, "score": 12, "tags_w": [0, 4, 3, 3, 4], "streak": 5, "captures": 3,
+		"times_tagged": 0, "duration": 120.0, "pickups": 3})
+	check("All medal rules work (%d)" % medals.size(), medals.size() == Rewards.MEDALS.size())
+	var stats_backup: Dictionary = Stats.data.duplicate(true)
+	Stats.data.xp = 0
+	check("Gold skin is locked at level 1", not Rewards.is_unlocked(Rewards.skin_index("gold")))
+	Game.weapon_skin = "gold"
+	check("Locked skin falls back to STANDARD", Game.active_skin_id() == "standard")
+	Stats.data.xp = 99999
+	check("Gold skin unlocks at a high level", Rewards.is_unlocked(Rewards.skin_index("gold")) and Game.active_skin_id() == "gold")
+	var w := Weapons.build_mesh(0, Color(0.2, 0.5, 1.0), "gold")
+	var body: MeshInstance3D = w.get_node("Body")
+	var golden := false
+	for si in body.mesh.get_surface_count():
+		var mm: StandardMaterial3D = body.mesh.surface_get_material(si)
+		if mm.metallic >= 0.99 and mm.albedo_color.r > 0.9:
+			golden = true
+	check("Gold skin paints the weapon", golden)
+	w.free()
+	var menu: Node = load(Game.MENU_SCENE).instantiate()
+	add_child(menu)
+	await frames(5)
+	menu.show_section("REWARDS")
+	await frames(5)
+	check("REWARDS menu opens and the hero shows the weapon", menu.current_section == "REWARDS" and menu.hero.armed)
+	menu.queue_free()
+	await frames(3)
+	Game.weapon_skin = "standard"
+	Stats.data = stats_backup
+	Stats.save_stats()
 
 
 func _model_height(n: Node3D) -> float:

@@ -7,7 +7,7 @@ extends RefCounted
 
 
 
-static func build(i: int, color: Color) -> Node3D:
+static func build(i: int, color: Color, skin := "standard") -> Node3D:
 	var root := Node3D.new()
 	root.name = "Weapon"
 	var fx := WeaponFX.new()
@@ -25,11 +25,14 @@ static func build(i: int, color: Color) -> Node3D:
 		"glass": WeaponBuilder.material("glass", color.lightened(0.4)),
 		"lens": WeaponBuilder.material("lens", color),
 	}
+	Rewards.apply_skin(m, skin, color)
 	(m.heat as StandardMaterial3D).emission_energy_multiplier = 0.0
 	(m.heat as StandardMaterial3D).albedo_color = Color(0.2, 0.2, 0.22)
 	match Weapons.def(i).id:
 		"blaster": _blaster(b, m, root)
 		"scatter": _scatter(b, m, root)
+		"nova": _nova(b, m, root)
+		"arc": _arc(b, m, root)
 		_: _rail(b, m, root)
 	b.finish()
 	fx.setup(Weapons.def(i).id, m, color)
@@ -229,6 +232,102 @@ static func _rail(b: WeaponBuilder, m: Dictionary, root: Node3D) -> void:
 	cell.position = Vector3(0, -0.075, 0.12)
 	root.add_child(cell)
 	_cell_mesh(cell, m, 0.02, 0.07)
+
+
+# ================================================================= NOVA LAUNCHER
+static func _nova(b: WeaponBuilder, m: Dictionary, root: Node3D) -> void:
+	# Fat launch tube with reinforcing rings and a flared muzzle
+	b.lathe(WeaponBuilder.pv([Vector2(0.05, 0.12), Vector2(0.056, 0.1), Vector2(0.056, -0.05), Vector2(0.062, -0.06), Vector2(0.062, -0.085),
+		Vector2(0.056, -0.095), Vector2(0.056, -0.24), Vector2(0.062, -0.25), Vector2(0.062, -0.275), Vector2(0.056, -0.285),
+		Vector2(0.058, -0.34), Vector2(0.07, -0.37), Vector2(0.05, -0.375), Vector2(0.044, -0.35)]), m.dark, Transform3D(Basis(), Vector3(0, 0.03, 0)), 20)
+	b.ring_z(Vector3(0, 0.03, -0.368), 0.048, 0.058, m.glow)
+	# Team paint sleeve and chamber window (the loaded orb glows inside)
+	b.lathe(WeaponBuilder.pv([Vector2(0.058, -0.1), Vector2(0.058, -0.23)]), m.paint, Transform3D(Basis(), Vector3(0, 0.03, 0)), 20, false)
+	for sx: float in [-1.0, 1.0]:
+		b.bbox(Vector3(0.056 * sx, 0.03, 0.02), Vector3(0.012, 0.05, 0.1), m.metal, 0.004)
+		_panel_detail(b, m, 0.06 * sx, -0.165, 0.03, 0.12, 0.04)
+	b.bbox(Vector3(0.0, 0.088, 0.02), Vector3(0.05, 0.012, 0.11), m.glass, 0.002)
+	var orb := MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	sm.radius = 0.034
+	sm.height = 0.068
+	orb.mesh = sm
+	orb.name = "Orb"
+	orb.position = Vector3(0, 0.05, 0.02)
+	orb.material_override = m.glow
+	root.add_child(orb)
+	# Top handle and folding sight
+	b.extrude(WeaponBuilder.pv([Vector2(0.08, 0.08), Vector2(0.06, 0.13), Vector2(-0.08, 0.13), Vector2(-0.1, 0.08), Vector2(-0.08, 0.08),
+		Vector2(-0.065, 0.115), Vector2(0.045, 0.115), Vector2(0.06, 0.08)]), 0.022, m.polymer, 0.004)
+	b.bbox(Vector3(0, 0.15, -0.09), Vector3(0.026, 0.03, 0.008), m.dark, 0.002)
+	b.bbox(Vector3(0, 0.168, -0.09), Vector3(0.008, 0.008, 0.009), m.glow, 0.001)
+	# Grip, guard, trigger
+	b.extrude(WeaponBuilder.pv([Vector2(0.075, -0.02), Vector2(0.02, -0.02), Vector2(0.008, -0.08), Vector2(0.0, -0.16), Vector2(0.02, -0.18),
+		Vector2(0.075, -0.175), Vector2(0.085, -0.12), Vector2(0.095, -0.04)]), 0.054, m.rubber, 0.009)
+	b.extrude(WeaponBuilder.pv([Vector2(0.008, -0.035), Vector2(-0.075, -0.035), Vector2(-0.08, -0.045), Vector2(-0.075, -0.1), Vector2(0.008, -0.104),
+		Vector2(0.008, -0.096), Vector2(-0.067, -0.092), Vector2(-0.069, -0.043), Vector2(0.008, -0.043)]), 0.014, m.dark, 0.002)
+	b.extrude(WeaponBuilder.pv([Vector2(-0.03, -0.04), Vector2(-0.04, -0.04), Vector2(-0.035, -0.08), Vector2(-0.025, -0.082)]), 0.008, m.metal, 0.002)
+	# Fore-grip under the tube
+	b.extrude(WeaponBuilder.pv([Vector2(-0.16, -0.02), Vector2(-0.22, -0.02), Vector2(-0.215, -0.12), Vector2(-0.175, -0.125)]), 0.04, m.rubber, 0.008)
+	# Shoulder pad
+	b.extrude(WeaponBuilder.pv([Vector2(0.12, 0.07), Vector2(0.22, 0.06), Vector2(0.23, -0.03), Vector2(0.12, -0.02)]), 0.06, m.polymer, 0.01)
+	b.bbox(Vector3(0, 0.015, 0.232), Vector3(0.064, 0.1, 0.014), m.rubber, 0.005)
+
+
+# ================================================================= ARC CASTER
+static func _arc(b: WeaponBuilder, m: Dictionary, root: Node3D) -> void:
+	# Body
+	b.extrude(WeaponBuilder.pv([Vector2(0.14, 0.04), Vector2(0.11, 0.07), Vector2(-0.12, 0.07), Vector2(-0.15, 0.04), Vector2(-0.15, -0.035),
+		Vector2(-0.12, -0.055), Vector2(0.07, -0.055), Vector2(0.14, -0.02)]), 0.09, m.polymer, 0.012)
+	for sx: float in [-1.0, 1.0]:
+		b.extrude(WeaponBuilder.pv([Vector2(0.09, 0.05), Vector2(-0.11, 0.05), Vector2(-0.13, 0.02), Vector2(-0.13, -0.035), Vector2(0.06, -0.04)]),
+			0.006, m.paint, 0.002, Transform3D(Basis(), Vector3(0.046 * sx, 0, 0)))
+		_panel_detail(b, m, 0.049 * sx, -0.03, 0.005, 0.17, 0.07)
+	# Glass tube with the plasma core on top
+	b.lathe(WeaponBuilder.pv([Vector2(0.026, 0.1), Vector2(0.026, -0.12)]), m.glass, Transform3D(Basis(), Vector3(0, 0.095, 0)), 16)
+	for z: float in [0.1, -0.12]:
+		b.ring_z(Vector3(0, 0.095, z), 0.022, 0.032, m.metal)
+	var core := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = 0.009
+	cm.bottom_radius = 0.009
+	cm.height = 0.2
+	core.mesh = cm
+	core.name = "Plasma"
+	core.position = Vector3(0, 0.095, -0.01)
+	core.rotation.x = PI * 0.5
+	core.material_override = m.glow
+	root.add_child(core)
+	# Emitter: dark collar, three copper coils and two prongs (they spark while firing)
+	b.lathe(WeaponBuilder.pv([Vector2(0.04, -0.15), Vector2(0.046, -0.16), Vector2(0.046, -0.2), Vector2(0.03, -0.21)]), m.dark, Transform3D(Basis(), Vector3(0, 0.01, 0)))
+	var copper := WeaponBuilder.material("metal")
+	copper.albedo_color = Color(0.85, 0.5, 0.28)
+	for k in 3:
+		b.ring_z(Vector3(0, 0.01, -0.22 - k * 0.025), 0.016, 0.03, copper)
+	b.cyl_z(Vector3(0, 0.01, -0.25), 0.012, 0.1, m.dark, 10)
+	for sx: float in [-1.0, 1.0]:
+		var prong := Node3D.new()
+		prong.name = "Prong%d" % (0 if sx < 0 else 1)
+		root.add_child(prong)
+		var pb := WeaponBuilder.new(prong)
+		pb.bbox(Vector3(0.035 * sx, 0.01, -0.29), Vector3(0.012, 0.016, 0.09), m.metal, 0.003, Vector3(0, -0.25 * sx, 0))
+		pb.bbox(Vector3(0.05 * sx, 0.01, -0.335), Vector3(0.012, 0.012, 0.02), m.glow, 0.002)
+		pb.finish(prong)
+	# Cable from the back to the emitter
+	b.lathe(WeaponBuilder.pv([Vector2(0.008, 0.08), Vector2(0.008, -0.16)]), m.rubber, Transform3D(Basis(), Vector3(-0.05, -0.045, 0)), 8)
+	# Grip, guard, trigger
+	b.extrude(WeaponBuilder.pv([Vector2(0.075, -0.05), Vector2(0.022, -0.05), Vector2(0.008, -0.095), Vector2(0.0, -0.165), Vector2(0.02, -0.185),
+		Vector2(0.075, -0.18), Vector2(0.085, -0.125), Vector2(0.095, -0.065)]), 0.05, m.rubber, 0.008)
+	b.extrude(WeaponBuilder.pv([Vector2(0.008, -0.055), Vector2(-0.07, -0.055), Vector2(-0.075, -0.065), Vector2(-0.07, -0.112), Vector2(0.008, -0.116),
+		Vector2(0.008, -0.108), Vector2(-0.062, -0.104), Vector2(-0.064, -0.063), Vector2(0.008, -0.063)]), 0.012, m.dark, 0.002)
+	b.extrude(WeaponBuilder.pv([Vector2(-0.025, -0.06), Vector2(-0.035, -0.06), Vector2(-0.03, -0.095), Vector2(-0.02, -0.097)]), 0.008, m.metal, 0.002)
+	# Battery pack behind (animated cell for reloads)
+	var cell := Node3D.new()
+	cell.name = "Cell"
+	cell.position = Vector3(0, -0.02, 0.17)
+	root.add_child(cell)
+	_cell_mesh(cell, m, 0.03, 0.08)
+	b.extrude(WeaponBuilder.pv([Vector2(0.14, 0.03), Vector2(0.2, 0.02), Vector2(0.21, -0.05), Vector2(0.14, -0.03)]), 0.05, m.dark, 0.006)
 
 
 ## Energy cell: dark capsule with glowing window (also used for the ejected copy).

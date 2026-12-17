@@ -11,6 +11,8 @@ const POOL := [
 	{"id": "blaster", "kind": "tags_w0", "target": 10, "xp": 120, "text": "Tag out %d opponents with the Pulse Blaster"},
 	{"id": "scatter", "kind": "tags_w1", "target": 8, "xp": 130, "text": "Tag out %d opponents with the Scatter"},
 	{"id": "rail", "kind": "tags_w2", "target": 5, "xp": 140, "text": "Tag out %d opponents with the Rail Lance"},
+	{"id": "nova", "kind": "tags_w3", "target": 6, "xp": 140, "text": "Tag out %d opponents with the Nova Launcher"},
+	{"id": "arc", "kind": "tags_w4", "target": 8, "xp": 130, "text": "Tag out %d opponents with the Arc Caster"},
 	{"id": "wins", "kind": "wins", "target": 2, "xp": 160, "text": "Win %d matches"},
 	{"id": "matches", "kind": "matches", "target": 3, "xp": 100, "text": "Play %d matches"},
 	{"id": "captures", "kind": "captures", "target": 3, "xp": 130, "text": "Capture %d zones, flags or objectives"},
@@ -82,6 +84,7 @@ static func add(kind: String, amount := 1) -> Array:
 		e.progress = mini(int(e.progress) + amount, int(c.target))
 		if int(e.progress) >= int(c.target):
 			e.done = true
+			Stats.data["dailies_total"] = int(Stats.data.get("dailies_total", 0)) + 1
 			Stats.add_xp(int(c.xp))
 			done.append({"id": e.id, "xp": int(c.xp)})
 	Stats.save_stats()

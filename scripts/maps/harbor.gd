@@ -188,6 +188,9 @@ func build() -> void:
 	roam([Vector3(-18, 0, -20), Vector3(18, 0, 20), Vector3(-36, 0, 8), Vector3(36, 0, -2), Vector3(-52, 0, 0),
 		Vector3(54, 0, 0), Vector3(0, 0, 14), Vector3(0, 0, -16), Vector3(-30, 0, 28), Vector3(30, 0, -24),
 		Vector3(-24, 0, -44), Vector3(24, 0, -44), Vector3(-46, 0, 44), Vector3(46, 0, -44), Vector3(-12, 0, 44), Vector3(12, 0, 30)])
+	dress({"cracks": 30, "puddles": 16, "stains": 25, "manholes": 4, "tyres": 4, "litter": 25, "pallets": 12, "sacks": 6, "tyres_pile": 5,
+		"flags": [[Vector3(-57, 0, 55), Color(0.2, 0.45, 0.62)], [Vector3(57, 0, 55), Color(0.98, 0.65, 0.2)], [Vector3(-30, 0, -57.5), Color(0.9, 0.9, 0.92)], [Vector3(30, 0, -57.5), Color(0.85, 0.2, 0.18)]],
+		"birds": 12, "bird_color": Color(0.92, 0.92, 0.94), "steam": [Vector3(40, 26.6, -84)]})
 
 
 ## Gantry crane: four legs (solid), a portal beam, a long boom out over the water

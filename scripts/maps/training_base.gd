@@ -177,3 +177,6 @@ func build() -> void:
 	roam([Vector3(-30, 0, 30), Vector3(30, 0, -30), Vector3(-46, 0, 0), Vector3(46, 0, 0), Vector3(0, 0, 20),
 		Vector3(0, 0, -20), Vector3(-14, 0, 40), Vector3(14, 0, -40), Vector3(-48, 0, -30), Vector3(48, 0, 30),
 		Vector3(-15, 0, -15), Vector3(15, 0, 15)])
+	dress({"cracks": 12, "leaves": 22, "litter": 12, "stones": 15, "cables": false,
+		"flags": [[Vector3(-56, 0, -56), Game.team_color(0)], [Vector3(56, 0, 56), Game.team_color(1)], [Vector3(-56, 0, 56), Color(0.95, 0.95, 0.95)], [Vector3(56, 0, -56), Color(0.95, 0.95, 0.95)]],
+		"birds": 6})

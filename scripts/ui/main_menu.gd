@@ -5,7 +5,7 @@ extends Node3D
 ## STATISTICS and EXIT. Every section is functional and has a BACK button.
 
 const BACKDROP := preload("res://scripts/maps/menu_backdrop.gd")
-const SECTIONS := ["PLAY", "TRAINING", "MULTIPLAYER", "GAME MODES", "TEAM SELECTION", "CHARACTER", "MAP SELECTION", "SETTINGS", "STATISTICS", "EXIT"]
+const SECTIONS := ["PLAY", "TRAINING", "MULTIPLAYER", "GAME MODES", "TEAM SELECTION", "CHARACTER", "REWARDS", "MAP SELECTION", "SETTINGS", "STATISTICS", "EXIT"]
 
 var camera: Camera3D
 var hero: CharacterModel
@@ -93,9 +93,15 @@ func _refresh_characters() -> void:
 	mate.build((Game.character + 1) % 4, Game.team_color(team))
 	rival.look = {"head": 5, "suit": 5, "visor": 3, "emblem": 4, "skin": 2}
 	rival.build((Game.character + 2) % 4, Game.team_color(1 - team))
-	# Relaxed poses in the menu (no weapons pointed at the viewer)
+	# Relaxed poses in the menu (no weapons pointed at the viewer);
+	# in REWARDS the hero shows the chosen weapon skin.
 	for c in [hero, mate, rival]:
 		c.armed = false
+	if current_section == "REWARDS":
+		hero.armed = true
+		hero.weapon_skin = Game.active_skin_id()
+		hero.weapon_id = -1
+		hero.set_weapon(_preview_weapon)
 
 
 func _process(delta: float) -> void:
@@ -336,6 +342,8 @@ func show_section(s: String) -> void:
 	_settings_panel = null
 	if _daily_panel:
 		_daily_panel.visible = s == ""
+	if hero and (s == "REWARDS") != hero.armed:
+		_refresh_characters.call_deferred()
 	if current_panel:
 		var old := current_panel
 		var t := create_tween().set_parallel(true)
@@ -376,6 +384,16 @@ func show_section(s: String) -> void:
 		"CHARACTER": _build_characters(v)
 		"MAP SELECTION": _build_maps(v)
 		"SETTINGS": _build_settings(v)
+		"REWARDS":
+			var sc2 := ScrollContainer.new()
+			sc2.custom_minimum_size = Vector2(0, 780)
+			sc2.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+			v.add_child(sc2)
+			var inner2 := VBoxContainer.new()
+			inner2.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			inner2.add_theme_constant_override("separation", 12)
+			sc2.add_child(inner2)
+			_build_rewards(inner2)
 		"STATISTICS":
 			var sc := ScrollContainer.new()
 			sc.custom_minimum_size = Vector2(0, 760)
@@ -534,7 +552,7 @@ func _build_play(v: VBoxContainer) -> void:
 	start.add_theme_stylebox_override("normal", UIKit.box(Color(0.05, 0.55, 0.75, 0.98), 10, 2, UIKit.ACCENT, 18))
 	start.add_theme_stylebox_override("hover", UIKit.box(Color(0.1, 0.65, 0.88, 1.0), 10, 3, Color.WHITE, 18))
 	v.add_child(start)
-	v.add_child(UIKit.label("WASD move • Shift sprint • Space jump • C crouch • LMB fire • R reload • 1-3 weapon • V camera • Esc pause", 15, UIKit.MUTED))
+	v.add_child(UIKit.label("WASD move • Shift sprint • Space jump • C crouch • LMB fire • R reload • 1-5 weapon • V camera • Esc pause", 15, UIKit.MUTED))
 
 
 func _rules_summary() -> String:
@@ -882,6 +900,100 @@ func _build_characters(v: VBoxContainer) -> void:
 			b.add_theme_stylebox_override("normal", UIKit.box(Color(0.06, 0.42, 0.58, 0.95), 8, 2, UIKit.ACCENT, 18))
 		tg.add_child(b)
 	v.add_child(UIKit.button("CONTINUE TO PLAY", show_section.bind("PLAY"), Vector2(0, 54)))
+
+
+# ---------------------------------------------------------------- REWARDS
+var _preview_weapon := 0
+
+
+func _build_rewards(v: VBoxContainer) -> void:
+	var li: Dictionary = Stats.level_info()
+	v.add_child(UIKit.label(tr("LEVEL %d") % int(li.level) + "  •  " + Stats.title() + "  •  %d / %d XP" % [int(li.into), int(li.need)], 20, UIKit.GOLD, true))
+	# Level road: what every level unlocks
+	v.add_child(UIKit.label("LEVEL ROAD", 18, UIKit.TEXT, true))
+	var road := HBoxContainer.new()
+	road.add_theme_constant_override("separation", 4)
+	v.add_child(road)
+	var by_level := {}
+	for t in Game.TRIMS:
+		if int(t.level) > 1:
+			by_level[int(t.level)] = by_level.get(int(t.level), []) + [tr("TRIM") + " " + tr(String(t.name))]
+	for s in Rewards.SKINS:
+		if String(s.type) == "level" and int(s.value) > 1:
+			by_level[int(s.value)] = by_level.get(int(s.value), []) + [tr("SKIN") + " " + tr(String(s.name))]
+	for t in Game.TITLES:
+		if int(t.level) > 1:
+			by_level[int(t.level)] = by_level.get(int(t.level), []) + [tr(String(t.name))]
+	var levels: Array = by_level.keys()
+	levels.sort()
+	for lv: int in levels:
+		var got := Stats.level() >= lv
+		var cell := PanelContainer.new()
+		cell.add_theme_stylebox_override("panel", UIKit.box(Color(0.1, 0.13, 0.1, 0.95) if got else Color(0.08, 0.09, 0.12, 0.95), 8, 2, UIKit.GOLD if got else Color(1, 1, 1, 0.1), 8))
+		cell.custom_minimum_size = Vector2(98, 92)
+		var cv := VBoxContainer.new()
+		cell.add_child(cv)
+		cv.add_child(UIKit.label(("✓ " if got else "") + "LVL %d" % lv, 15, UIKit.GOLD if got else UIKit.MUTED, true))
+		for txt in by_level[lv]:
+			var l := UIKit.label(String(txt), 11, UIKit.TEXT if got else UIKit.MUTED)
+			l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			l.custom_minimum_size = Vector2(84, 0)
+			cv.add_child(l)
+		road.add_child(cell)
+	# Weapon skins
+	var head := HBoxContainer.new()
+	v.add_child(head)
+	var hl := UIKit.label("WEAPON SKIN", 18, UIKit.TEXT, true)
+	hl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(hl)
+	head.add_child(UIKit.label(tr("Preview:"), 14, UIKit.MUTED))
+	for wi in Weapons.DEFS.size():
+		var pb := UIKit.button(str(wi + 1), func() -> void:
+			_preview_weapon = wi
+			_refresh_characters(), Vector2(40, 36))
+		head.add_child(pb)
+	var g := _grid(v, 4)
+	for i in Rewards.SKINS.size():
+		var sk: Dictionary = Rewards.SKINS[i]
+		var unlocked := Rewards.is_unlocked(i)
+		var selected := Game.active_skin_id() == String(sk.id)
+		var body := tr(String(sk.desc)) + "\n" + (tr("UNLOCKED") if unlocked else Rewards.unlock_text(i))
+		var card := _card(tr(String(sk.name)), body, selected, UIKit.ACCENT if unlocked else Color(0.4, 0.4, 0.45), func() -> void:
+			if Rewards.is_unlocked(i):
+				Game.weapon_skin = String(Rewards.SKINS[i].id)
+				Game.save_selection()
+				_refresh_characters()
+				_refresh_section()
+			else:
+				Audio.play("miss"), Vector2(205, 168))
+		card.modulate = Color(1, 1, 1, 1) if unlocked else Color(0.75, 0.75, 0.8, 1)
+		# compact card: smaller fonts, the border already marks the selected skin
+		var labels := card.find_children("*", "Label", true, false)
+		for li2 in labels.size():
+			var lb: Label = labels[li2]
+			if lb.text == "SELECTED" or lb.text == tr("SELECTED"):
+				lb.visible = false
+			elif li2 == 0:
+				lb.add_theme_font_size_override("font_size", 20)
+			else:
+				lb.add_theme_font_size_override("font_size", 14)
+		g.add_child(card)
+	# Medals collection
+	v.add_child(UIKit.label(tr("MEDALS  (%d earned)") % int(Stats.data.get("medals_total", 0)), 18, UIKit.TEXT, true))
+	var mg := _grid(v, 3)
+	for md in Rewards.MEDALS:
+		var n := int((Stats.data.get("medals", {}) as Dictionary).get(md.id, 0))
+		var chip := PanelContainer.new()
+		chip.add_theme_stylebox_override("panel", UIKit.box(Color(0.16, 0.12, 0.03, 0.95) if n > 0 else Color(0.08, 0.09, 0.12, 0.95), 10, 2, UIKit.GOLD if n > 0 else Color(1, 1, 1, 0.08), 10))
+		chip.custom_minimum_size = Vector2(286, 64)
+		var cv2 := VBoxContainer.new()
+		chip.add_child(cv2)
+		cv2.add_child(UIKit.label("%s   x%d   +%d XP" % [tr(String(md.name)), n, int(md.xp)], 15, UIKit.GOLD if n > 0 else UIKit.MUTED, true))
+		var dl := UIKit.label(tr(String(md.desc)), 12, UIKit.MUTED)
+		dl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		dl.custom_minimum_size = Vector2(266, 0)
+		cv2.add_child(dl)
+		mg.add_child(chip)
 
 
 # ---------------------------------------------------------------- CUSTOMIZE LOOK

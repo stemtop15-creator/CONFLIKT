@@ -213,12 +213,23 @@ func _apply(prev: float, silent: bool) -> void:
 		var col: Color = (rec.meta[idx].color as Color).lightened(0.2) if idx < rec.meta.size() else Color.WHITE
 		var w := Weapons.def(int(sh[4]))
 		var muzzle: Vector3 = sh[2]
+		var wk := Weapons.kind(int(sh[4]))
 		for d: Vector3 in sh[3]:
+			if wk == "grenade":
+				var pr := Projectile.new()
+				pr.visual_only = true
+				add_child(pr)
+				pr.setup(null, muzzle, d, float(w.speed), float(w.range), 0.0, col)
+				pr.make_grenade(float(w.gravity), float(w.splash), float(w.fuse))
+				continue
 			var reach := minf(float(w.range), 70.0)
 			var q := PhysicsRayQueryParameters3D.create(muzzle, muzzle + d * reach, 1 | 4)
 			var hit := space.intersect_ray(q)
 			var end: Vector3 = muzzle + d * reach if hit.is_empty() else hit.position
-			Effects.beam(self, muzzle, end, col)
+			if wk == "arc":
+				Effects.lightning(self, [muzzle, end], col, 0.4)
+			else:
+				Effects.beam(self, muzzle, end, col)
 		Effects.flash(self, muzzle, col)
 		Audio.play_at(String(w.sound), muzzle, -6.0, 40.0)
 		if idx < _ghosts.size():

@@ -9,7 +9,7 @@ const STEPS := [
 	{"id": "jump", "title": "JUMP", "hint": "Press [jump] to jump (2 times)"},
 	{"id": "crouch", "title": "CROUCH", "hint": "Hold [crouch] to crouch"},
 	{"id": "camera", "title": "CAMERA", "hint": "Press [toggle_camera] to switch first / third person"},
-	{"id": "weapons", "title": "WEAPONS", "hint": "Press [weapon_1] [weapon_2] [weapon_3] to try every weapon"},
+	{"id": "weapons", "title": "WEAPONS", "hint": "Press [weapon_1] … [weapon_5] to try the weapons (any 3)"},
 	{"id": "shoot", "title": "SHOOT", "hint": "Tag out the 3 orange targets with [tag]"},
 	{"id": "reload", "title": "RELOAD", "hint": "Press [reload] to reload"},
 	{"id": "pickup", "title": "BONUS", "hint": "Walk into the glowing bonus"},

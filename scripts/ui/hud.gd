@@ -427,7 +427,7 @@ func _refresh_scoreboard() -> void:
 
 func _controls_text() -> String:
 	var b: Dictionary = Settings.data.controls.bindings
-	return tr("[%s] Fire   [%s] Reload   [1-3] Weapon   [%s] Crouch   [%s] Sprint   [%s] Jump   [%s] Camera   [%s] Menu") % [
+	return tr("[%s] Fire   [%s] Reload   [1-5] Weapon   [%s] Crouch   [%s] Sprint   [%s] Jump   [%s] Camera   [%s] Menu") % [
 		Settings.binding_text(b.tag), Settings.binding_text(b.reload), Settings.binding_text(b.crouch),
 		Settings.binding_text(b.sprint), Settings.binding_text(b.jump), Settings.binding_text(b.toggle_camera),
 		Settings.binding_text(b.pause)]
@@ -476,12 +476,14 @@ func _build_combat() -> void:
 	_reload_bar.max_value = 1.0
 	_reload_bar.show_percentage = false
 	wv.add_child(_reload_bar)
-	var slots := HBoxContainer.new()
-	slots.add_theme_constant_override("separation", 6)
+	var slots := GridContainer.new()
+	slots.columns = 3
+	slots.add_theme_constant_override("h_separation", 6)
+	slots.add_theme_constant_override("v_separation", 2)
 	wv.add_child(slots)
 	for i in Weapons.DEFS.size():
 		var sl := UIKit.label("%d  %s" % [i + 1, Weapons.DEFS[i].name.split(" ")[-1]], 13, UIKit.MUTED, true)
-		sl.custom_minimum_size = Vector2(94, 0)
+		sl.custom_minimum_size = Vector2(92, 0)
 		slots.add_child(sl)
 		_slots.append(sl)
 	_buffs = UIKit.label("", 18, Color(1.0, 0.85, 0.35), true)

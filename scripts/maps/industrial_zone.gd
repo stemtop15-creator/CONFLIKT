@@ -165,6 +165,9 @@ func build() -> void:
 	roam([Vector3(-18, 0, -20), Vector3(18, 0, 20), Vector3(-36, 0, 6), Vector3(36, 0, -6), Vector3(-50, 0, 0),
 		Vector3(52, 0, 0), Vector3(0, 0, 16), Vector3(0, 0, -16), Vector3(-30, 0, 30), Vector3(30, 0, -30),
 		Vector3(-12, 0, -46), Vector3(12, 0, 46), Vector3(-45, 0, 48), Vector3(45, 0, -50), Vector3(-20, 0, 8), Vector3(20, 0, -8)])
+	dress({"cracks": 45, "stains": 35, "puddles": 6, "manholes": 6, "tyres": 6, "litter": 40, "stones": 20, "pallets": 8, "tyres_pile": 4,
+		"flags": [[Vector3(-57, 0, -40), Color(0.95, 0.55, 0.15)], [Vector3(57, 0, 40), Color(0.95, 0.55, 0.15)], [Vector3(-57, 0, 40), Color(0.55, 0.6, 0.65)], [Vector3(57, 0, -40), Color(0.55, 0.6, 0.65)]],
+		"birds": 6, "steam": [Vector3(-35, 28.5, -51), Vector3(37, 10.6, -46)]})
 
 
 func _warehouse_details(pos: Vector3, size: Vector3, stripe_c: Color) -> void:

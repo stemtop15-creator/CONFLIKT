@@ -168,3 +168,6 @@ func build() -> void:
 	roam([Vector3(-30, 0, 0), Vector3(30, 0, 0), Vector3(0, 0, -40), Vector3(0, 0, 40), Vector3(-33, 0, 33),
 		Vector3(33, 0, -33), Vector3(30, 0, 12), Vector3(-30, 0, -12), Vector3(-50, 0, 0), Vector3(50, 0, 0),
 		Vector3(0, 0, -52), Vector3(0, 0, 52), Vector3(-8, 0, 30), Vector3(8, 0, -30)])
+	dress({"cracks": 25, "puddles": 16, "manholes": 10, "stains": 12, "leaves": 14, "litter": 55, "tyres": 4,
+		"flags": [[Vector3(-57, 0, -20), Color(0.2, 0.3, 0.6)], [Vector3(57, 0, 20), Color(0.6, 0.2, 0.25)], [Vector3(-57, 0, 20), Color(0.95, 0.8, 0.3)], [Vector3(57, 0, -20), Color(0.95, 0.8, 0.3)]],
+		"birds": 8})

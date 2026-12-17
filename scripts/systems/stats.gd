@@ -33,6 +33,9 @@ func _defaults() -> Dictionary:
 		"total_pickups": 0,
 		"modes_won": {},
 		"daily": {},
+		"medals": {},
+		"medals_total": 0,
+		"dailies_total": 0,
 	}
 
 

@@ -168,6 +168,30 @@ func _build_xp(v: VBoxContainer) -> void:
 		bv.add_child(up)
 	for u in xr.unlocked:
 		bv.add_child(UIKit.label(tr("UNLOCKED: %s TRIM  (CHARACTER menu)") % u, 18, UIKit.ACCENT, true))
+	if not m.medals_new.is_empty():
+		var flow := HFlowContainer.new()
+		flow.add_theme_constant_override("h_separation", 8)
+		flow.add_theme_constant_override("v_separation", 6)
+		bv.add_child(flow)
+		var k := 0
+		for id in m.medals_new:
+			var md := Rewards.medal(id)
+			var chip := PanelContainer.new()
+			chip.add_theme_stylebox_override("panel", UIKit.box(Color(0.16, 0.12, 0.03, 0.95), 18, 2, UIKit.GOLD, 10))
+			var cl := UIKit.label("%s  +%d XP" % [tr(String(md.name)), int(md.xp)], 16, UIKit.GOLD, true)
+			chip.add_child(cl)
+			chip.tooltip_text = tr(String(md.desc))
+			flow.add_child(chip)
+			chip.modulate.a = 0.0
+			chip.pivot_offset = Vector2(60, 14)
+			var ct := chip.create_tween()
+			ct.tween_interval(0.9 + k * 0.25)
+			ct.tween_callback(func() -> void: Audio.play("pickup", -6.0))
+			ct.tween_property(chip, "modulate:a", 1.0, 0.2)
+			ct.parallel().tween_property(chip, "scale", Vector2.ONE, 0.3).from(Vector2.ONE * 1.4).set_trans(Tween.TRANS_BACK)
+			k += 1
+	for sk in m.skins_new:
+		bv.add_child(UIKit.label(tr("NEW WEAPON SKIN: %s  (REWARDS menu)") % tr(String(sk)), 18, UIKit.ACCENT, true))
 	for id in m.achievements_new:
 		bv.add_child(UIKit.label(tr("ACHIEVEMENT: %s") % Game.achievement_name(id), 18, UIKit.GOLD, true))
 	for d in m.daily_new:

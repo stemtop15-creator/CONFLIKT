@@ -44,7 +44,8 @@ var _vm_sway := Vector2.ZERO
 var _vm_sway_vel := Vector2.ZERO
 var _vm_sprint := 0.0
 ## Where the left hand holds each weapon (view model space).
-const VM_LEFT_HAND := [Vector3(0.0, -0.075, -0.2), Vector3(0.0, -0.03, -0.27), Vector3(0.0, -0.04, -0.34)]
+const VM_LEFT_HAND := [Vector3(0.0, -0.075, -0.2), Vector3(0.0, -0.03, -0.27), Vector3(0.0, -0.04, -0.34),
+	Vector3(0.0, -0.07, -0.19), Vector3(0.0, -0.035, -0.17)]
 var _land_dip := 0.0
 var _shake_t := 0.0
 
@@ -108,7 +109,7 @@ func _refresh_viewmodel() -> void:
 	_vm_rig = Node3D.new()
 	_vm_rig.scale = Vector3.ONE * 0.85
 	viewmodel.add_child(_vm_rig)
-	var w := Weapons.build_mesh(weapon_index, team_color)
+	var w := Weapons.build_mesh(weapon_index, team_color, model.weapon_skin)
 	_vm_rig.add_child(w)
 	# First-person hands: team sleeves and gloves in the suit colour.
 	var suit: Dictionary = CharacterModel.SUITS[clampi(int(model.look.get("suit", 0)), 0, CharacterModel.SUITS.size() - 1)]
@@ -116,7 +117,7 @@ func _refresh_viewmodel() -> void:
 	var right := _vm_arm(_vm_rig, Vector3(0.008, -0.1, 0.035), Vector3(0.16, -0.34, 0.42), glove_c, true)
 	right.name = "RightArm"
 	var left_parent: Node3D = w.get_node_or_null("Pump") if w.get_node_or_null("Pump") else _vm_rig
-	var lh: Vector3 = VM_LEFT_HAND[clampi(weapon_index, 0, 2)]
+	var lh: Vector3 = VM_LEFT_HAND[clampi(weapon_index, 0, VM_LEFT_HAND.size() - 1)]
 	var left := _vm_arm(left_parent, lh, lh + Vector3(-0.2, -0.26, 0.26), glove_c, false)
 	left.name = "LeftArm"
 	for mi in _vm_rig.find_children("*", "MeshInstance3D", true, false):
@@ -272,6 +273,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		_req_weapon(1)
 	elif event.is_action_pressed("weapon_3"):
 		_req_weapon(2)
+	elif event.is_action_pressed("weapon_4"):
+		_req_weapon(3)
+	elif event.is_action_pressed("weapon_5"):
+		_req_weapon(4)
 	elif event.is_action_pressed("weapon_next"):
 		_cycle_weapon(1)
 	elif event.is_action_pressed("weapon_prev"):
@@ -352,7 +357,7 @@ func _try_fire() -> void:
 		look_yaw = yaw
 		model.rotation.y = yaw
 	if fire_at(aim_point()):
-		pitch = minf(pitch + 0.004 * (3.0 if weapon_index == 2 else 1.0), 1.4)
+		pitch = minf(pitch + 0.004 * ([1.0, 1.6, 3.0, 4.0, 0.3][clampi(weapon_index, 0, 4)]), 1.4)
 		add_shake([0.07, 0.22, 0.32][weapon_index])
 		rumble(0.15, [0.1, 0.45, 0.6][weapon_index], 0.08)
 

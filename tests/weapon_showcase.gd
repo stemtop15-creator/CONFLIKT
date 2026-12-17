@@ -28,19 +28,19 @@ func _ready() -> void:
 	cam.fov = 30.0
 	add_child(cam)
 	cam.current = true
-	for i in 3:
-		var w := Weapons.build_mesh(i, Color(0.18, 0.48, 1.0) if i != 1 else Color(1.0, 0.24, 0.2))
-		w.position = Vector3(0, 0.45 - i * 0.32, 0)
+	for i in 5:
+		var w := Weapons.build_mesh(i, Color(0.18, 0.48, 1.0) if i % 2 == 0 else Color(1.0, 0.24, 0.2))
+		w.position = Vector3(0, 0.62 - i * 0.29, 0)
 		w.rotation.y = -PI * 0.5 - 0.25
 		add_child(w)
-	cam.position = Vector3(0.15, 0.25, 2.3)
-	cam.look_at(Vector3(0.0, 0.13, 0))
+	cam.position = Vector3(0.15, 0.1, 3.2)
+	cam.look_at(Vector3(0.0, 0.05, 0))
 	for k in 30:
 		await get_tree().process_frame
 	await RenderingServer.frame_post_draw
 	get_viewport().get_texture().get_image().save_png(out.path_join("weapons_side.png"))
-	cam.position = Vector3(-1.3, 0.6, 1.6)
-	cam.look_at(Vector3(0.0, 0.13, 0))
+	cam.position = Vector3(-1.8, 0.6, 2.2)
+	cam.look_at(Vector3(0.0, 0.05, 0))
 	for k in 5:
 		await get_tree().process_frame
 	await RenderingServer.frame_post_draw
@@ -63,7 +63,7 @@ func _ready() -> void:
 	floor_m.mesh = pm
 	floor_m.position = Vector3(0, -0.6, 0)
 	add_child(floor_m)
-	for i in 3:
+	for i in 5:
 		var vm := Node3D.new()
 		cam.add_child(vm)
 		vm.position = Vector3(0.19, -0.2, -0.53)

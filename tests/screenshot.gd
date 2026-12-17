@@ -22,6 +22,10 @@ func _ready() -> void:
 		await _shot_v3()
 	if what == "v4":
 		await _shot_v4()
+	if what == "v5":
+		await _shot_v5()
+	if what == "v6":
+		await _shot_v6()
 	if what.begins_with("map") and what != "maps":
 		await _shot_map(int(what.substr(3)))
 	get_tree().quit()
@@ -210,3 +214,74 @@ func _shot_v4() -> void:
 	await _wait(20)
 	await _save("v4_character")
 	g.queue_free()
+
+
+## Map detail close-ups (street level) on three maps.
+func _shot_v5() -> void:
+	var views := {
+		0: [Vector3(-12, 1.7, 20), Vector3(-30, 3, -10)],
+		2: [Vector3(8, 1.7, 30), Vector3(0, 6, -10)],
+		4: [Vector3(-20, 1.8, 30), Vector3(0, 4, -30)],
+	}
+	for i in views.keys():
+		Game.map_index = i
+		Game.mode = 0
+		Game.team_size = 2
+		Game.duration_override = 300.0
+		var g: Node = load(Game.GAME_SCENE).instantiate()
+		add_child(g)
+		await _wait(60)
+		g.hud.visible = false
+		var cam := Camera3D.new()
+		cam.fov = 70.0
+		g.add_child(cam)
+		cam.global_position = views[i][0]
+		cam.look_at(views[i][1])
+		cam.make_current()
+		await _wait(20)
+		await _save("v5_map%d_street" % i)
+		g.queue_free()
+		await _wait(5)
+
+
+## Rewards menu, new weapons in first person, results with medals.
+func _shot_v6() -> void:
+	Settings.data.gameplay.language = "ru"
+	Settings.apply_ui()
+	Stats.data.xp = 2600
+	Stats.data.medals = {"mvp": 2, "boom": 1, "spark": 3}
+	Stats.data.medals_total = 6
+	Game.weapon_skin = "arctic"
+	var menu: Node = load(Game.MENU_SCENE).instantiate()
+	add_child(menu)
+	await _wait(30)
+	menu._preview_weapon = 3
+	menu.show_section("REWARDS")
+	await _wait(40)
+	await _save("v6_rewards")
+	menu.queue_free()
+	await _wait(3)
+	Game.map_index = 4
+	Game.mode = 0
+	Game.team_size = 4
+	Game.duration_override = 300.0
+	var g: Node = load(Game.GAME_SCENE).instantiate()
+	add_child(g)
+	await _wait(200)
+	g.player.set_camera_mode(0)
+	g.player.select_weapon(3)
+	await _wait(25)
+	g.player.fire_cooldown = 0.0
+	g.player.fire_at(g.player.global_position + g.player.get_forward() * 14.0)
+	await _wait(18)
+	await _save("v6_fps_nova")
+	g.player.select_weapon(4)
+	await _wait(25)
+	await _save("v6_fps_arc")
+	g.medals_new = ["mvp", "boom", "survivor"]
+	g.skins_new = ["JUNGLE"]
+	g.time_left = 0.1
+	await _wait(260)
+	await _save("v6_results")
+	g.queue_free()
+	Settings.data.gameplay.language = "en"

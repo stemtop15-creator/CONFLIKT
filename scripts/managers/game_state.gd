@@ -107,6 +107,8 @@ var character := 0
 var team_size := 5
 var difficulty := 1
 var trim := 0
+## Weapon skin id (Rewards.SKINS), saved with the selection.
+var weapon_skin := "standard"
 ## Appearance editor choices (see CharacterModel.HEADGEAR / SUITS / VISORS / EMBLEMS / SKINS).
 var look: Dictionary = {"head": -1, "suit": 0, "visor": 0, "emblem": 0, "skin": 0}
 ## True while the TRAINING tutorial is running.
@@ -131,6 +133,7 @@ func _load_from_settings() -> void:
 	player_team = clampi(last.team, 0, 1)
 	character = clampi(last.character, 0, 3)
 	trim = clampi(int(last.get("trim", 0)), 0, TRIMS.size() - 1)
+	weapon_skin = String(last.get("wskin", "standard"))
 	look = {
 		"head": clampi(int(last.get("head", -1)), -1, CharacterModel.HEADGEAR.size() - 2),
 		"suit": clampi(int(last.get("suit", 0)), 0, CharacterModel.SUITS.size() - 1),
@@ -145,7 +148,7 @@ func _load_from_settings() -> void:
 ## Persists the current selection so it is restored next time the game starts.
 func save_selection() -> void:
 	Settings.data.last = {"mode": mode, "map": map_index, "team": player_team, "character": character, "trim": trim,
-		"head": int(look.head), "suit": int(look.suit), "visor": int(look.visor), "emblem": int(look.emblem), "skin": int(look.skin)}
+		"head": int(look.head), "suit": int(look.suit), "visor": int(look.visor), "emblem": int(look.emblem), "skin": int(look.skin), "wskin": weapon_skin}
 	Settings.data.gameplay.team_size = team_size
 	Settings.data.gameplay.difficulty = difficulty
 	Settings.save_settings()
@@ -183,7 +186,7 @@ const RULE_TIME := [0, 3, 5, 8, 12]                       # minutes, 0 = mode de
 const RULE_TIME_NAMES := ["MODE DEFAULT", "3 MIN", "5 MIN", "8 MIN", "12 MIN"]
 const RULE_TARGET := [1.0, 0.5, 1.5, 2.0]
 const RULE_TARGET_NAMES := ["DEFAULT", "SHORT (x0.5)", "LONG (x1.5)", "MARATHON (x2)"]
-const RULE_WEAPON_NAMES := ["ALL WEAPONS", "PULSE BLASTER ONLY", "SCATTER ONLY", "RAIL LANCE ONLY"]
+const RULE_WEAPON_NAMES := ["ALL WEAPONS", "PULSE BLASTER ONLY", "SCATTER ONLY", "RAIL LANCE ONLY", "NOVA LAUNCHER ONLY", "ARC CASTER ONLY"]
 const RULE_RESPAWN := [1.0, 3.0, 6.0]
 const RULE_RESPAWN_NAMES := ["FAST (1 s)", "NORMAL (3 s)", "SLOW (6 s)"]
 const TIME_OF_DAY_NAMES := ["MAP DEFAULT", "DAY", "SUNSET", "NIGHT"]
@@ -230,6 +233,11 @@ func start_training() -> void:
 
 
 ## Trim currently usable (falls back to STANDARD if it is still locked).
+func active_skin_id() -> String:
+	var i := Rewards.skin_index(weapon_skin)
+	return Rewards.SKINS[i].id if Rewards.is_unlocked(i) else "standard"
+
+
 func active_trim_id() -> String:
 	if not Stats.is_trim_unlocked(trim):
 		return "standard"

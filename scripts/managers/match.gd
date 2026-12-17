@@ -43,12 +43,17 @@ var xp_result: Dictionary = {}
 var respawn_time := 3.0
 var achievements_new: Array = []
 var daily_new: Array = []
+var medals_new: Array = []
+var skins_new: Array = []
+var _skins_before: Array = []
+var _tags_w := [0, 0, 0, 0, 0]
+var _best_streak := 0
 var _streak := 0
 ## Current order for the player's bot teammates: {type, pos, until}
 var team_order: Dictionary = {}
 var _order_marker: Node3D
 var _player_pickups := 0
-var allowed_weapons: Array = [0, 1, 2]
+var allowed_weapons: Array = [0, 1, 2, 3, 4]
 var _last_beep := 4
 # announcer bookkeeping
 var _voice_prev_state := ""
@@ -117,6 +122,9 @@ func _finish_setup() -> void:
 	pause_menu.setup(self)
 	results = RESULTS_SCRIPT.new()
 	add_child(results)
+	for si in Rewards.SKINS.size():
+		if Rewards.is_unlocked(si):
+			_skins_before.append(Rewards.SKINS[si].id)
 	recorder = MatchRecorder.new()
 	add_child(recorder)
 	recorder.setup(self)
@@ -151,6 +159,7 @@ func client_spawn(specs: Array, mine: int) -> void:
 			if show_names:
 				a.add_name_label()
 		a.model.set_trim(String(sp.get("trim", "standard")))
+		a.model.weapon_skin = String(sp.get("wskin", "standard"))
 		if typeof(sp.get("look")) == TYPE_DICTIONARY:
 			a.model.apply_look(sp.look)
 		add_child(a)
@@ -181,7 +190,7 @@ func _apply_rules() -> void:
 	if mode.has_method("scale_objectives"):
 		mode.scale_objectives(mult)
 	var w := int(Game.rule("weapons"))
-	allowed_weapons = [0, 1, 2] if w <= 0 else [w - 1]
+	allowed_weapons = range(Weapons.DEFS.size()) if w <= 0 else [clampi(w - 1, 0, Weapons.DEFS.size() - 1)]
 	respawn_time = Game.RULE_RESPAWN[clampi(int(Game.rule("respawn")), 0, 2)]
 
 
@@ -212,6 +221,7 @@ func _spawn_actors() -> void:
 	var pcolor: Color = Game.FFA_COLORS[0] if ffa else Game.team_color(pteam)
 	player.setup_player(self, pteam, pcolor, Game.character)
 	player.model.set_trim(Game.active_trim_id())
+	player.model.weapon_skin = Game.active_skin_id()
 	player.model.apply_look(Game.look)
 	player._view_weapon = -1
 	player._refresh_viewmodel()
@@ -233,6 +243,7 @@ func _spawn_actors() -> void:
 			ra.peer_id = int(id)
 			ra.setup_actor(self, t, Game.FFA_COLORS[ci % Game.FFA_COLORS.size()] if ffa else Game.team_color(t), int(info.get("character", 0)), String(info.name))
 			ra.model.set_trim(Game.TRIMS[clampi(int(info.get("trim", 0)), 0, Game.TRIMS.size() - 1)].id)
+			ra.model.weapon_skin = String(info.get("wskin", "standard"))
 			if typeof(info.get("look")) == TYPE_DICTIONARY:
 				ra.model.apply_look(info.look)
 			if show_names:
@@ -261,6 +272,7 @@ func _spawn_actors() -> void:
 		var bot := BotActor.new()
 		bot.name = "Bot_%d" % i
 		bot.setup_bot(self, spec.team, spec.color, randi() % 4, names[i % names.size()], Game.difficulty)
+		bot.model.weapon_skin = Rewards.SKINS[randi() % Rewards.SKINS.size()].id
 		bot.model.apply_look(CharacterModel.random_look())
 		if show_names:
 			bot.add_name_label()
@@ -387,6 +399,8 @@ func tag_effects(tagger: Actor, target: Actor) -> void:
 		Audio.play("tag")
 		hud.on_player_tagged_someone(target)
 		_streak += 1
+		_best_streak = maxi(_best_streak, _streak)
+		_tags_w[clampi(player.weapon_index, 0, 4)] += 1
 		var now := Time.get_ticks_msec() / 1000.0
 		if not Game.training:
 			_daily(DailyChallenges.add("tags"))
@@ -457,6 +471,31 @@ func apply_damage(attacker: Actor, target: Actor, amount: float, at: Vector3) ->
 func on_player_tag_attempt(_hit: bool) -> void:
 	if hud:
 		hud.on_player_missed()
+
+
+func _award_medals() -> void:
+	var best := true
+	for a in actors:
+		if a != player and a.score > player.score:
+			best = false
+	medals_new = Rewards.evaluate({
+		"is_best": best, "score": player.score, "tags_w": _tags_w, "streak": _best_streak, "captures": player.captures,
+		"times_tagged": player.times_tagged, "duration": elapsed, "pickups": _player_pickups})
+	var bonus := 0
+	for id in medals_new:
+		var md := Rewards.medal(id)
+		bonus += int(md.xp)
+		Stats.data.medals[id] = int(Stats.data.medals.get(id, 0)) + 1
+	Stats.data["medals_total"] = int(Stats.data.get("medals_total", 0)) + medals_new.size()
+	if bonus > 0:
+		var xr := Stats.add_xp(bonus)
+		xp_result["gained"] = int(xp_result.get("gained", 0)) + bonus
+		xp_result["new_level"] = xr.new_level
+		(xp_result.get("unlocked", []) as Array).append_array(xr.unlocked)
+	Stats.save_stats()
+	for si in Rewards.SKINS.size():
+		if Rewards.is_unlocked(si) and not Rewards.SKINS[si].id in _skins_before:
+			skins_new.append(Rewards.SKINS[si].name)
 
 
 func _daily(done: Array) -> void:
@@ -804,6 +843,7 @@ func _end_match() -> void:
 		_daily(DailyChallenges.add("pickups", _player_pickups))
 		_daily(DailyChallenges.add("mode_" + mode.mode_id))
 		_daily(DailyChallenges.add("map_" + map_data().id))
+		_award_medals()
 	xp_result["xp_before"] = xp_before
 	for id in Stats.evaluate_match({
 		"result": player_result, "mode_id": mode.mode_id, "times_tagged": player.times_tagged, "tags": player.tags,

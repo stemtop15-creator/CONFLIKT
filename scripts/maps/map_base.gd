@@ -359,6 +359,8 @@ func building(pos: Vector3, size: Vector3, wall: Material, window: Material, opt
 	deco(pos + b * Vector3(0, size.y + 0.3, -size.z * 0.5 + 0.15), Vector3(size.x, 0.6, 0.3), trim, rot)
 	deco(pos + b * Vector3(size.x * 0.5 - 0.15, size.y + 0.3, 0), Vector3(0.3, 0.6, size.z), trim, rot)
 	deco(pos + b * Vector3(-size.x * 0.5 + 0.15, size.y + 0.3, 0), Vector3(0.3, 0.6, size.z), trim, rot)
+	if opts.get("dress", true):
+		MapDetail.dress_building(self, pos, size, wall, rot, opts)
 	if opts.get("roof_units", true) and size.x > 6.0 and size.z > 6.0:
 		var unit_m := mat(Color(0.55, 0.57, 0.6), 0.6, 0.3)
 		deco(Vector3(pos.x, top + 0.6, pos.z) + b * Vector3(size.x * 0.2, 0, size.z * 0.15), Vector3(2.0, 1.2, 1.6), unit_m, rot)
@@ -493,7 +495,11 @@ func fence(a: Vector3, b: Vector3, m: Material, h := 2.2, solid := true) -> void
 		collider_box(_xf(mid + Vector3(0, h * 0.5, 0), yaw), Vector3(0.3, h, length))
 
 
+var lamp_positions: Array = []
+
+
 func lamp_post(pos: Vector3, light := false, c := Color(1.0, 0.85, 0.6)) -> void:
+	lamp_positions.append(pos)
 	var pole := mat(Color(0.25, 0.27, 0.3), 0.5, 0.7)
 	cylinder(pos, 0.1, 5.5, pole, true, 6)
 	deco(pos + Vector3(0.6, 5.5, 0), Vector3(1.4, 0.12, 0.25), pole)
@@ -650,6 +656,30 @@ func _bake_navigation() -> void:
 	nm.filter_baking_aabb = AABB(Vector3(bounds.position.x - 1, -2, bounds.position.y - 1), Vector3(bounds.size.x + 2, 40, bounds.size.y + 2))
 	nav_region.navigation_mesh = nm
 	nav_region.bake_navigation_mesh(false)
+
+
+## Extra detail for the whole map (see MapDetail). Call at the end of build(),
+## after the gameplay markers are placed (they are kept clear of clutter).
+## theme: ground decal/clutter counts plus optional "flags": [[pos, color], …],
+## "birds": count, "bird_color", "steam": [Vector3, …], "cables": bool
+func dress(theme: Dictionary) -> void:
+	var avoid: Array = []
+	for team in 2:
+		for p: Vector3 in spawns[team]:
+			avoid.append(Rect2(p.x - 3.0, p.z - 3.0, 6.0, 6.0))
+	for z in zone_points:
+		avoid.append(Rect2(z.pos.x - 6.0, z.pos.z - 6.0, 12.0, 12.0))
+	for p: Vector3 in core_points + [relay_point, uplink_point] + flag_points + hill_points:
+		avoid.append(Rect2(p.x - 3.0, p.z - 3.0, 6.0, 6.0))
+	MapDetail.dress_ground(self, bounds.grow(-1.0), theme, avoid)
+	if theme.get("cables", true):
+		MapDetail.cables(self, lamp_positions)
+	for f in theme.get("flags", []):
+		MapDetail.flag(self, f[0], f[1])
+	if int(theme.get("birds", 0)) > 0:
+		MapDetail.birds(self, int(theme.birds), Vector3(0, 34, 0), 55.0, theme.get("bird_color", Color(0.12, 0.12, 0.14)))
+	for p: Vector3 in theme.get("steam", []):
+		MapDetail.steam(self, p, 1.6)
 
 
 ## Capture the Flag base of a team: given by the map or 9 m in front of the spawn pad.

@@ -21,6 +21,10 @@ var _cell_home := Vector3.ZERO
 var _leds: Array = []
 var _coils: Array = []
 var _gauge: Node3D
+var _orb: Node3D
+var _prongs: Array = []
+var _plasma: Node3D
+var _fire_flash := 0.0
 var _mats: Dictionary = {}
 var _looked_up := false
 
@@ -40,6 +44,12 @@ func _ready() -> void:
 	if _cell:
 		_cell_home = _cell.position
 	_gauge = w.get_node_or_null("Gauge")
+	_orb = w.get_node_or_null("Orb")
+	_plasma = w.get_node_or_null("Plasma")
+	for k in 2:
+		var pr := w.get_node_or_null("Prong%d" % k)
+		if pr:
+			_prongs.append(pr)
 	for k in 6:
 		var l := w.get_node_or_null("Led%d" % k)
 		if l:
@@ -98,7 +108,26 @@ func _process(delta: float) -> void:
 	heat_level = maxf(0.0, heat_level - delta * 0.55)
 	heat.emission_energy_multiplier = heat_level * 3.0
 	heat.albedo_color = Color(0.2, 0.2, 0.22).lerp(Color(1.0, 0.5, 0.2), clampf(heat_level, 0.0, 1.0))
+	_fire_flash = maxf(0.0, _fire_flash - delta * 6.0)
+	if _mats.has("paint") and (_mats.paint as StandardMaterial3D).has_meta("prism"):
+		var pc := Color.from_hsv(fmod(_t * 0.15, 1.0), 0.7, 1.0)
+		(_mats.paint as StandardMaterial3D).albedo_color = pc
+		(_mats.paint as StandardMaterial3D).emission = pc
 	match kind:
+		"nova":
+			if _orb:
+				_orb.visible = ammo != 0 and not reloading
+				_orb.rotation += Vector3(2.0, 3.0, 1.0) * delta
+				var sc := 1.0 + sin(_t * 5.0) * 0.08
+				_orb.scale = Vector3.ONE * sc
+		"arc":
+			if _plasma:
+				_plasma.scale = Vector3(1.0 + _fire_flash * 1.5 + sin(_t * 31.0) * 0.15, 1.0, 1.0 + _fire_flash * 1.5)
+			for k in _prongs.size():
+				var pr: Node3D = _prongs[k]
+				pr.rotation.y = (0.08 if k == 0 else -0.08) * _fire_flash * sin(_t * 60.0)
+			if _fire_flash > 0.0:
+				glow.emission_energy_multiplier = 3.0 + randf() * 3.0 * _fire_flash
 		"scatter":
 			_pump_kick = maxf(0.0, _pump_kick - delta * 3.5)
 			if _pump:
@@ -120,7 +149,8 @@ func _process(delta: float) -> void:
 
 
 func _on_shot() -> void:
-	heat_level = minf(1.3, heat_level + (0.22 if kind == "blaster" else 0.5))
+	_fire_flash = 1.0
+	heat_level = minf(1.3, heat_level + (0.22 if kind == "blaster" else (0.05 if kind == "arc" else 0.5)))
 	if kind == "scatter":
 		_pump_kick = 1.0
 

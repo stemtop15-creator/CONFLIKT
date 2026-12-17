@@ -13,7 +13,7 @@ const SHADOW_NAMES := ["OFF", "LOW", "MEDIUM", "HIGH"]
 const CAMERA_NAMES := ["FIRST PERSON", "THIRD PERSON"]
 const BASE_SENSITIVITY := 0.0022
 
-const ACTION_ORDER := ["move_forward", "move_back", "move_left", "move_right", "sprint", "jump", "crouch", "tag", "reload", "weapon_1", "weapon_2", "weapon_3", "weapon_next", "weapon_prev", "order_attack", "order_defend", "order_follow", "toggle_camera", "inspect", "scoreboard", "chat", "pause"]
+const ACTION_ORDER := ["move_forward", "move_back", "move_left", "move_right", "sprint", "jump", "crouch", "tag", "reload", "weapon_1", "weapon_2", "weapon_3", "weapon_4", "weapon_5", "weapon_next", "weapon_prev", "order_attack", "order_defend", "order_follow", "toggle_camera", "inspect", "scoreboard", "chat", "pause"]
 const ACTION_LABELS := {
 	"move_forward": "Move Forward",
 	"move_back": "Move Back",
@@ -27,6 +27,8 @@ const ACTION_LABELS := {
 	"weapon_1": "Weapon 1: Pulse Blaster",
 	"weapon_2": "Weapon 2: Scatter",
 	"weapon_3": "Weapon 3: Rail Lance",
+	"weapon_4": "Weapon 4: Nova Launcher",
+	"weapon_5": "Weapon 5: Arc Caster",
 	"toggle_camera": "Toggle Camera (FPS/TPS)",
 	"scoreboard": "Scoreboard (hold)",
 	"chat": "Chat (online)",
@@ -51,15 +53,17 @@ const DEFAULT_BINDINGS := {
 	"weapon_1": {"type": "key", "code": KEY_1},
 	"weapon_2": {"type": "key", "code": KEY_2},
 	"weapon_3": {"type": "key", "code": KEY_3},
+	"weapon_4": {"type": "key", "code": KEY_4},
+	"weapon_5": {"type": "key", "code": KEY_5},
 	"toggle_camera": {"type": "key", "code": KEY_V},
 	"scoreboard": {"type": "key", "code": KEY_TAB},
 	"chat": {"type": "key", "code": KEY_T},
 	"inspect": {"type": "key", "code": KEY_F},
 	"weapon_next": {"type": "mouse", "code": MOUSE_BUTTON_WHEEL_DOWN},
 	"weapon_prev": {"type": "mouse", "code": MOUSE_BUTTON_WHEEL_UP},
-	"order_attack": {"type": "key", "code": KEY_4},
-	"order_defend": {"type": "key", "code": KEY_5},
-	"order_follow": {"type": "key", "code": KEY_6},
+	"order_attack": {"type": "key", "code": KEY_Z},
+	"order_defend": {"type": "key", "code": KEY_X},
+	"order_follow": {"type": "key", "code": KEY_B},
 	"pause": {"type": "key", "code": KEY_ESCAPE},
 }
 
@@ -85,7 +89,7 @@ func _defaults() -> Dictionary:
 		"gameplay": {"camera": 1, "difficulty": 1, "team_size": 5, "show_names": true, "language": "en",
 			"colorblind": false, "show_fps": false, "ui_scale": 1.0, "pad_sensitivity": 1.0, "vibration": true, "killcam": true},
 		"rules": {"time": 0, "target": 0, "weapons": 0, "pickups": true, "respawn": 1, "time_of_day": 0, "weather": 0},
-		"last": {"mode": 0, "map": 0, "team": 0, "character": 0, "trim": 0, "head": -1, "suit": 0, "visor": 0, "emblem": 0, "skin": 0},
+		"last": {"mode": 0, "map": 0, "team": 0, "character": 0, "trim": 0, "head": -1, "suit": 0, "visor": 0, "emblem": 0, "skin": 0, "wskin": "standard"},
 	}
 
 
@@ -162,6 +166,11 @@ func _coerce(default_value: Variant, value: Variant, key: String) -> Variant:
 					if typeof(b) == TYPE_DICTIONARY and b.has("type") and b.has("code"):
 						if b.type == "key" or b.type == "mouse":
 							result[action] = {"type": str(b.type), "code": int(b.code)}
+				# Old saves: orders were on 4/5/6, which are now weapons 4 and 5.
+				var old := {"order_attack": KEY_4, "order_defend": KEY_5, "order_follow": KEY_6}
+				for action in old.keys():
+					if result[action].type == "key" and int(result[action].code) == int(old[action]):
+						result[action] = DEFAULT_BINDINGS[action].duplicate()
 				return result
 			return default_value
 	return value

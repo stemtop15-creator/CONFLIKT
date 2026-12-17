@@ -411,11 +411,18 @@ func _try_fire() -> void:
 		return
 	var d := global_position.distance_to(t.global_position)
 	# Weapon choice by distance
+	# Weapon choice by distance and by the bot's own style:
+	# 0 = classic (Blaster / Scatter / Rail), 1 = heavy (Arc close, Nova mid), 2 = mixed.
+	var style := get_instance_id() % 3
 	var want := 0
 	if d < 8.0:
-		want = 1
+		want = 4 if style == 1 or (style == 2 and d < 5.0) else 1
 	elif d > 26.0 and difficulty > 0:
 		want = 2
+	elif d > 9.0 and (style == 1 or (style == 2 and d > 16.0)):
+		want = 3
+	if match_node and not match_node.weapon_allowed(want):
+		want = weapon_index if match_node.weapon_allowed(weapon_index) else int(match_node.allowed_weapons[0])
 	if want != weapon_index and reload_left <= 0.0:
 		select_weapon(want)
 	if d > float(weapon().range) * 0.95:
@@ -436,6 +443,9 @@ func _try_fire() -> void:
 	var spd := float(weapon().speed)
 	if spd > 0.0:
 		aim += t.velocity * (d / spd) * float(P.predict)
+		if Weapons.kind(weapon_index) == "grenade":
+			var tt := d / spd
+			aim += Vector3(0, 0.5 * float(weapon().gravity) * tt * tt * 0.95, 0)
 	var extra: float = float(P.spread) + (1.5 if velocity.length() > 2.0 else 0.0)
 	fire_at(aim, extra)
 

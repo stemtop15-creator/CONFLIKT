@@ -65,7 +65,7 @@ func _client_ready() -> void:
 		if peer == id:
 			mine = a.net_idx
 		specs.append({"idx": a.net_idx, "team": a.team, "color": a.team_color, "variant": a.variant,
-			"name": a.display_name, "bot": a is BotActor, "trim": a.model.trim, "look": a.model.look})
+			"name": a.display_name, "bot": a is BotActor, "trim": a.model.trim, "look": a.model.look, "wskin": a.model.weapon_skin})
 	_spawn_list.rpc_id(id, specs, mine)
 
 

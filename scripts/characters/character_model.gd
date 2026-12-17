@@ -47,6 +47,8 @@ var armed := true
 var recoil := 0.0
 var weapon_id := -1
 var weapon_node: Node3D
+## Weapon skin id (Rewards.SKINS).
+var weapon_skin := "standard"
 ## Accent trim: "standard", "gold", "neon", "carbon", "prism".
 var trim := "standard"
 
@@ -347,7 +349,7 @@ func set_weapon(i: int) -> void:
 		weapon_node.queue_free()
 	if fore_r == null:
 		return
-	weapon_node = Weapons.build_mesh(i, team_color)
+	weapon_node = Weapons.build_mesh(i, team_color, weapon_skin)
 	weapon_node.position = Vector3(0, -0.27, -0.02)
 	weapon_node.rotation.x = -PI * 0.5
 	fore_r.add_child(weapon_node)

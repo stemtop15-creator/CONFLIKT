@@ -47,7 +47,7 @@ func my_id() -> int:
 
 
 func my_info() -> Dictionary:
-	return {"name": my_name.substr(0, 16), "team": Game.player_team, "character": Game.character, "trim": Game.trim, "look": Game.look}
+	return {"name": my_name.substr(0, 16), "team": Game.player_team, "character": Game.character, "trim": Game.trim, "look": Game.look, "wskin": Game.active_skin_id()}
 
 
 # ---------------------------------------------------------------- host / join / leave
