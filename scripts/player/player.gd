@@ -36,6 +36,15 @@ var net_reload_request := false
 ## Tests can drive the networked player without a keyboard.
 var net_move_override := Vector2.ZERO
 var trauma := 0.0      # camera shake amount 0..1
+# first-person view model animation state
+var _vm_rig: Node3D
+var _vm_draw := 1.0        # 0 = just switched (lowered) → 1 = raised
+var _vm_inspect := 0.0     # seconds left of the inspect animation
+var _vm_sway := Vector2.ZERO
+var _vm_sway_vel := Vector2.ZERO
+var _vm_sprint := 0.0
+## Where the left hand holds each weapon (view model space).
+const VM_LEFT_HAND := [Vector3(0.0, -0.075, -0.2), Vector3(0.0, -0.03, -0.27), Vector3(0.0, -0.04, -0.34)]
 var _land_dip := 0.0
 var _shake_t := 0.0
 
@@ -96,11 +105,134 @@ func _refresh_viewmodel() -> void:
 	_view_weapon = weapon_index
 	for c in viewmodel.get_children():
 		c.queue_free()
+	_vm_rig = Node3D.new()
+	_vm_rig.scale = Vector3.ONE * 0.85
+	viewmodel.add_child(_vm_rig)
 	var w := Weapons.build_mesh(weapon_index, team_color)
-	w.scale = Vector3.ONE * 0.85
-	viewmodel.add_child(w)
-	for mi in w.find_children("*", "MeshInstance3D", true, false):
+	_vm_rig.add_child(w)
+	# First-person hands: team sleeves and gloves in the suit colour.
+	var suit: Dictionary = CharacterModel.SUITS[clampi(int(model.look.get("suit", 0)), 0, CharacterModel.SUITS.size() - 1)]
+	var glove_c: Color = (suit.dark as Color).darkened(0.2)
+	var right := _vm_arm(_vm_rig, Vector3(0.008, -0.1, 0.035), Vector3(0.16, -0.34, 0.42), glove_c, true)
+	right.name = "RightArm"
+	var left_parent: Node3D = w.get_node_or_null("Pump") if w.get_node_or_null("Pump") else _vm_rig
+	var lh: Vector3 = VM_LEFT_HAND[clampi(weapon_index, 0, 2)]
+	var left := _vm_arm(left_parent, lh, lh + Vector3(-0.2, -0.26, 0.26), glove_c, false)
+	left.name = "LeftArm"
+	for mi in _vm_rig.find_children("*", "MeshInstance3D", true, false):
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_vm_draw = 0.0
+	_vm_inspect = 0.0
+
+
+## One first-person arm: sleeve from the elbow to the wrist, glove and fingers
+## wrapped around the grip (right) or the fore-grip (left).
+func _vm_arm(parent: Node3D, hand: Vector3, elbow: Vector3, glove_c: Color, is_right: bool) -> Node3D:
+	var arm_root := Node3D.new()
+	parent.add_child(arm_root)
+	var sleeve_m := StandardMaterial3D.new()
+	sleeve_m.albedo_color = team_color
+	sleeve_m.roughness = 0.5
+	sleeve_m.uv1_triplanar = true
+	sleeve_m.normal_enabled = true
+	sleeve_m.normal_texture = WeaponBuilder._noise_tex("fabric", 0.9, 1, true)
+	sleeve_m.normal_scale = 0.5
+	sleeve_m.uv1_scale = Vector3.ONE * 20.0
+	var glove_m := StandardMaterial3D.new()
+	glove_m.albedo_color = glove_c
+	glove_m.roughness = 0.7
+	glove_m.uv1_triplanar = true
+	glove_m.normal_enabled = true
+	glove_m.normal_texture = WeaponBuilder._noise_tex("rubber", 0.5, 1, true)
+	glove_m.normal_scale = 0.4
+	glove_m.uv1_scale = Vector3.ONE * 18.0
+	var accent := StandardMaterial3D.new()
+	accent.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	accent.albedo_color = team_color.lightened(0.4)
+	var wrist := hand + (elbow - hand).normalized() * 0.07
+	var len := wrist.distance_to(elbow)
+	var fore := MeshInstance3D.new()
+	var cm := CapsuleMesh.new()
+	cm.radius = 0.038
+	cm.height = len + 0.076
+	cm.radial_segments = 14
+	cm.rings = 4
+	fore.mesh = cm
+	fore.material_override = sleeve_m
+	arm_root.add_child(fore)
+	fore.position = (wrist + elbow) * 0.5
+	fore.basis = _basis_y_to(elbow - wrist)
+	# cuff with glowing stripe
+	var cuff := MeshInstance3D.new()
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = 0.043
+	cyl.bottom_radius = 0.043
+	cyl.height = 0.035
+	cyl.radial_segments = 14
+	cuff.mesh = cyl
+	cuff.material_override = glove_m
+	arm_root.add_child(cuff)
+	cuff.position = wrist + (elbow - wrist).normalized() * 0.02
+	cuff.basis = _basis_y_to(elbow - wrist)
+	var stripe := MeshInstance3D.new()
+	var sc := CylinderMesh.new()
+	sc.top_radius = 0.0445
+	sc.bottom_radius = 0.0445
+	sc.height = 0.006
+	sc.radial_segments = 14
+	stripe.mesh = sc
+	stripe.material_override = accent
+	arm_root.add_child(stripe)
+	stripe.position = wrist + (elbow - wrist).normalized() * 0.04
+	stripe.basis = _basis_y_to(elbow - wrist)
+	# palm and fingers around the grip
+	var palm := MeshInstance3D.new()
+	var pm := SphereMesh.new()
+	pm.radius = 0.04
+	pm.height = 0.08
+	pm.radial_segments = 12
+	pm.rings = 6
+	palm.mesh = pm
+	palm.material_override = glove_m
+	palm.scale = Vector3(0.8, 1.1, 1.0)
+	arm_root.add_child(palm)
+	palm.position = hand + Vector3(0.03 if is_right else -0.03, 0.0, 0.01)
+	for f in 4:
+		var finger := MeshInstance3D.new()
+		var fm := CapsuleMesh.new()
+		fm.radius = 0.011
+		fm.height = 0.05
+		fm.radial_segments = 8
+		fm.rings = 2
+		finger.mesh = fm
+		finger.material_override = glove_m
+		arm_root.add_child(finger)
+		if is_right:
+			finger.position = hand + Vector3(-0.022, 0.02 - f * 0.022, -0.012)
+			finger.rotation = Vector3(0, 0, PI * 0.5)
+		else:
+			finger.position = hand + Vector3(0.02, -0.02, 0.022 - f * 0.022)
+			finger.rotation = Vector3(0, 0, PI * 0.5 - 0.5)
+	var thumb := MeshInstance3D.new()
+	var tmesh := CapsuleMesh.new()
+	tmesh.radius = 0.012
+	tmesh.height = 0.05
+	thumb.mesh = tmesh
+	thumb.material_override = glove_m
+	arm_root.add_child(thumb)
+	thumb.position = hand + Vector3(0.02 if is_right else -0.02, 0.035, -0.02)
+	thumb.rotation = Vector3(-1.2, 0, 0.3 if is_right else -0.3)
+	return arm_root
+
+
+static func _basis_y_to(dir: Vector3) -> Basis:
+	var y := dir.normalized()
+	var x := y.cross(Vector3.FORWARD)
+	if x.length() < 0.01:
+		x = Vector3.RIGHT
+	x = x.normalized()
+	var z := x.cross(y).normalized()
+	return Basis(x, y, z)
 
 
 func set_view_yaw(y: float) -> void:
@@ -115,6 +247,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		var sens := Settings.mouse_sensitivity()
+		_vm_sway_vel += Vector2(event.relative.x, event.relative.y) * 0.00035
 		var inv := -1.0 if Settings.get_v("controls", "invert_y") else 1.0
 		yaw -= event.relative.x * sens
 		pitch -= event.relative.y * sens * inv
@@ -130,6 +263,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			_try_fire()
 	elif event.is_action_pressed("reload"):
 		_req_reload()
+	elif event.is_action_pressed("inspect"):
+		if reload_left <= 0.0 and _vm_inspect <= 0.0:
+			_vm_inspect = 2.4
 	elif event.is_action_pressed("weapon_1"):
 		_req_weapon(0)
 	elif event.is_action_pressed("weapon_2"):
@@ -336,11 +472,7 @@ func _process(delta: float) -> void:
 	if viewmodel:
 		var speed := Vector2(velocity.x, velocity.z).length()
 		_bob += delta * speed * 1.6
-		var reload_dip := 0.0
-		if reload_left > 0.0:
-			reload_dip = sin(clampf(1.0 - reload_left / float(weapon().reload), 0.0, 1.0) * PI) * 0.18
-		viewmodel.position = Vector3(0.2 + sin(_bob) * 0.01 * minf(speed, 6.0) / 6.0, -0.17 - absf(cos(_bob)) * 0.008 - reload_dip, -0.42 + model.recoil * 0.05)
-		viewmodel.rotation = Vector3(model.recoil * 0.12 - reload_dip, 0.0, 0.0)
+		_animate_viewmodel(delta, speed)
 
 
 func on_respawned() -> void:
@@ -350,3 +482,76 @@ func on_respawned() -> void:
 
 func aim_pitch_for_model() -> float:
 	return clampf(pitch, -1.0, 1.0)
+
+
+## First-person weapon animation: draw after switching, reload (tilt, cell out,
+## cell in, bump), inspect (turn the weapon to look at it), sprint carry,
+## mouse sway with spring lag, walk bob and recoil.
+func _animate_viewmodel(delta: float, speed: float) -> void:
+	_vm_draw = minf(1.0, _vm_draw + delta / 0.35)
+	var draw_k := 1.0 - pow(1.0 - _vm_draw, 3.0)
+	if _vm_inspect > 0.0:
+		_vm_inspect = maxf(0.0, _vm_inspect - delta)
+		if reload_left > 0.0 or fire_cooldown > 0.0:
+			_vm_inspect = 0.0
+	_vm_sprint = lerpf(_vm_sprint, 1.0 if (_sprinting and speed > 5.0 and reload_left <= 0.0) else 0.0, 1.0 - exp(-8.0 * delta))
+	# spring-damped sway
+	_vm_sway_vel -= _vm_sway * 90.0 * delta
+	_vm_sway_vel *= exp(-12.0 * delta)
+	_vm_sway += _vm_sway_vel
+	_vm_sway = _vm_sway.limit_length(0.12)
+	var pos := Vector3(0.19, -0.2, -0.53)
+	var rot := Vector3.ZERO
+	# walk bob
+	var walk := minf(speed, 6.0) / 6.0
+	pos += Vector3(sin(_bob) * 0.012 * walk, -absf(cos(_bob)) * 0.01 * walk, 0.0)
+	rot.z += sin(_bob) * 0.02 * walk
+	# idle breathing
+	pos.y += sin(_time_alive() * 1.6) * 0.003
+	# sway lag
+	rot.y += -_vm_sway.x * 1.2
+	rot.x += -_vm_sway.y * 1.2
+	pos.x += -_vm_sway.x * 0.15
+	# recoil
+	pos.z += model.recoil * 0.06
+	rot.x += model.recoil * 0.14
+	# reload: tilt to the side, lower, little bump when the new cell clicks in
+	if reload_left > 0.0:
+		var total := float(weapon().reload)
+		var p := clampf(1.0 - reload_left / total, 0.0, 1.0)
+		var tilt := sin(p * PI)
+		rot.z += 0.7 * tilt
+		rot.x += -0.35 * tilt
+		pos.y += -0.06 * tilt
+		pos.x += -0.04 * tilt
+		if reload_left < 0.45:
+			var bump := sin(clampf((0.45 - reload_left) / 0.2, 0.0, 1.0) * PI)
+			pos.y += 0.02 * bump
+			rot.x += 0.12 * bump
+	# inspect: rotate to show the left side, then the muzzle, then back
+	if _vm_inspect > 0.0:
+		var q := 1.0 - _vm_inspect / 2.4
+		var k := sin(q * PI)
+		rot.y += -1.15 * k + sin(q * TAU) * 0.25
+		rot.z += 0.45 * k
+		rot.x += 0.25 * sin(q * TAU * 1.5) * k
+		pos += Vector3(-0.1 * k, 0.05 * k, 0.08 * k)
+	# sprint carry
+	rot += Vector3(-0.45, 0.6, 0.25) * _vm_sprint
+	pos += Vector3(-0.04, -0.05, 0.04) * _vm_sprint
+	# draw after a weapon switch
+	pos.y += -0.28 * (1.0 - draw_k)
+	rot.x += -0.9 * (1.0 - draw_k)
+	viewmodel.position = viewmodel.position.lerp(pos, 1.0 - exp(-20.0 * delta))
+	viewmodel.rotation = Vector3(
+		lerp_angle(viewmodel.rotation.x, rot.x, 1.0 - exp(-20.0 * delta)),
+		lerp_angle(viewmodel.rotation.y, rot.y, 1.0 - exp(-20.0 * delta)),
+		lerp_angle(viewmodel.rotation.z, rot.z, 1.0 - exp(-20.0 * delta)))
+
+
+var _alive_t := 0.0
+
+
+func _time_alive() -> float:
+	_alive_t += get_process_delta_time()
+	return _alive_t

@@ -74,6 +74,101 @@ var _first_person := false
 var _hips_base := 0.95
 var _crouch_amt := 0.0
 
+var _face_mat: StandardMaterial3D
+var _face_expr := ""
+var _blink_t := 2.0
+static var _faces: Dictionary = {}
+
+
+## Procedurally painted face texture (transparent background).
+static func face_texture(expr: String) -> Texture2D:
+	if _faces.has(expr):
+		return _faces[expr]
+	var w := 128
+	var h := 96
+	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0, 0, 0, 0))
+	var dark := Color(0.12, 0.08, 0.06)
+	var mouth_c := Color(0.45, 0.16, 0.14)
+	for sx: int in [-1, 1]:
+		var cx := 64 + sx * 26
+		var cy := 40
+		match expr:
+			"blink":
+				_ellipse(img, cx, cy + 2, 11, 2, dark)
+			"hurt":
+				for k in 9:  # squeezed eyes ><
+					_ellipse(img, cx - 6 + k + 0, cy - 4 + (k if sx < 0 else 8 - k) / 2, 2, 2, dark)
+			"happy":
+				for k in 17:  # ^ ^
+					var x := cx - 8 + k
+					_ellipse(img, x, cy + 2 - int(5.0 * sin(PI * k / 16.0)), 2, 2, dark)
+			_:
+				_ellipse(img, cx, cy, 13, 11, Color(0.97, 0.97, 0.95))
+				_ellipse(img, cx + (1 if expr == "sad" else 0), cy + 1, 8, 9, Color(0.24, 0.16, 0.1))
+				_ellipse(img, cx, cy + 1, 4, 5, Color(0.04, 0.03, 0.03))
+				_ellipse(img, cx + 3, cy - 4, 2, 2, Color(1, 1, 1))
+		# brows
+		var tilt := 0.0
+		match expr:
+			"hurt": tilt = 0.35
+			"sad": tilt = -0.35
+			"happy": tilt = -0.1
+		for k in 20:
+			var x := cx - 10 + k
+			var y := cy - 16 - int(tilt * (k - 10) * sx)
+			_ellipse(img, x, y, 1, 2, dark)
+	# mouth
+	match expr:
+		"happy":
+			for k in 25:
+				_ellipse(img, 52 + k, 79 + int(7.0 * sin(PI * k / 24.0)), 2, 2, mouth_c)
+		"sad":
+			for k in 21:
+				_ellipse(img, 54 + k, 86 - int(5.0 * sin(PI * k / 20.0)), 1, 2, mouth_c)
+		"hurt":
+			_ellipse(img, 64, 83, 9, 6, mouth_c)
+			_ellipse(img, 64, 81, 7, 2, Color(0.95, 0.95, 0.92))
+		_:
+			for k in 21:
+				_ellipse(img, 54 + k, 82 + int(2.0 * sin(PI * k / 20.0)), 1, 2, mouth_c)
+	img.generate_mipmaps()
+	var t := ImageTexture.create_from_image(img)
+	_faces[expr] = t
+	return t
+
+
+static func _ellipse(img: Image, cx: int, cy: int, rx: int, ry: int, c: Color) -> void:
+	for y in range(cy - ry, cy + ry + 1):
+		for x in range(cx - rx, cx + rx + 1):
+			if x < 0 or y < 0 or x >= img.get_width() or y >= img.get_height():
+				continue
+			var dx := float(x - cx) / maxf(0.5, rx)
+			var dy := float(y - cy) / maxf(0.5, ry)
+			if dx * dx + dy * dy <= 1.0:
+				img.set_pixel(x, y, c)
+
+
+func _update_face(delta: float) -> void:
+	if _face_mat == null:
+		return
+	_blink_t -= delta
+	var want := "idle"
+	if emote == "victory":
+		want = "happy"
+	elif emote == "defeat":
+		want = "sad"
+	elif _flinch > 0.35:
+		want = "hurt"
+	elif _blink_t < 0.0:
+		want = "blink"
+		if _blink_t < -0.12:
+			_blink_t = randf_range(2.0, 5.0)
+	if want != _face_expr:
+		_face_expr = want
+		_face_mat.albedo_texture = face_texture(want)
+
+
 ## Customisation: {head, suit, visor, emblem, skin} (indices into the lists above).
 var look: Dictionary = {}
 ## Animation inputs added for smoother motion.
@@ -142,10 +237,11 @@ func build(p_variant: int, p_color: Color) -> void:
 		_box(hips, Vector3(0.17 * w * sx, -0.05, 0.02), Vector3(0.03, 0.14, 0.12), m_dark)  # side pouches
 	# ---- torso (abdomen + chest plate with bevels, back plate, collar)
 	torso = _pivot(hips, Vector3(0, 0.08, 0))
-	_box(torso, Vector3(0, 0.12, 0), Vector3(0.32 * w, 0.2, 0.2), m_dark)          # under-suit
-	_box(torso, Vector3(0, 0.13, -0.006), Vector3(0.3 * w, 0.16, 0.2), m_team)     # abdomen plate
-	_box(torso, Vector3(0, 0.34, 0), Vector3(0.42 * w, 0.27, 0.25), m_team)        # chest
-	_box(torso, Vector3(0, 0.46, 0), Vector3(0.38 * w, 0.05, 0.23), m_team)        # bevel top
+	_lathe_y(torso, Vector3.ZERO, [Vector2(0.11, 0.0), Vector2(0.125, 0.1), Vector2(0.15, 0.28), Vector2(0.155, 0.42), Vector2(0.12, 0.5), Vector2(0.06, 0.54)],
+		_fabric(m_dark), Vector2(1.25 * w, 0.78))                                     # rounded under-suit
+	_bevel(torso, Vector3(0, 0.13, -0.012), Vector3(0.29 * w, 0.15, 0.2), m_team, 0.025)    # abdomen plate
+	_bevel(torso, Vector3(0, 0.335, 0), Vector3(0.42 * w, 0.26, 0.25), m_team, 0.04)       # chest plate
+	_bevel(torso, Vector3(0, 0.46, 0.0), Vector3(0.36 * w, 0.05, 0.22), m_team, 0.018)      # upper chest
 	_box(torso, Vector3(0, 0.22, 0), Vector3(0.38 * w, 0.04, 0.23), m_dark)        # waist seam
 	for sx: float in [-1.0, 1.0]:
 		_box(torso, Vector3(0.205 * w * sx, 0.33, 0), Vector3(0.025, 0.22, 0.2), m_dark)  # side panels
@@ -163,12 +259,25 @@ func build(p_variant: int, p_color: Color) -> void:
 	_sphere(head, Vector3(0, 0.075, -0.02), Vector3(0.1, 0.075, 0.105), m_skin)   # jaw
 	for sx: float in [-1.0, 1.0]:
 		_sphere(head, Vector3(0.122 * sx, 0.13, 0.01), Vector3(0.022, 0.035, 0.02), m_skin)  # ears
-		_box(head, Vector3(0.045 * sx, 0.152, -0.116), Vector3(0.032, 0.026, 0.02), m_eye)
-		_box(head, Vector3(0.046 * sx, 0.157, -0.125), Vector3(0.01, 0.01, 0.004), m_white)  # eye glint
-		var brow := _box(head, Vector3(0.047 * sx, 0.183, -0.118), Vector3(0.042, 0.011, 0.016), _mat(skin_c.darkened(0.55), 0.9))
-		brow.rotation.z = -0.12 * sx
-	_box(head, Vector3(0, 0.115, -0.132), Vector3(0.028, 0.045, 0.03), m_skin)     # nose
-	_box(head, Vector3(0, 0.072, -0.118), Vector3(0.045, 0.008, 0.01), _mat(skin_c.darkened(0.35), 0.8))  # mouth
+
+	_box(head, Vector3(0, 0.128, -0.131), Vector3(0.022, 0.03, 0.022), m_skin)     # nose
+	# Painted face (eyes, brows, mouth) with expressions and blinking
+	_face_mat = StandardMaterial3D.new()
+	_face_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+	_face_mat.alpha_scissor_threshold = 0.5
+	_face_mat.albedo_texture = face_texture("idle")
+	_face_mat.roughness = 0.6
+	var fq := QuadMesh.new()
+	fq.size = Vector2(0.16, 0.12)
+	var face := MeshInstance3D.new()
+	face.name = "Face"
+	face.mesh = fq
+	face.material_override = _face_mat
+	face.position = Vector3(0, 0.132, -0.1335)
+	face.rotation.y = PI
+	head.add_child(face)
+	_meshes.append(face)
+	_face_expr = "idle"
 	var style := int(look.get("head", -1))
 	if style < 0:
 		style = [0, 1, 2, 3][variant]
@@ -183,13 +292,13 @@ func build(p_variant: int, p_color: Color) -> void:
 		_sphere(side, Vector3(0, 0, 0), Vector3(0.085, 0.085, 0.085) * w, m_team)
 		var pad := _box(side, Vector3(0.03 * sgn, 0.035, 0), Vector3(0.12, 0.05, 0.15) * w, m_dark)  # shoulder plate
 		pad.rotation.z = 0.35 * sgn
-		_capsule(side, Vector3(0, -0.15, 0), 0.056 * w, 0.3, m_team)
+		_lathe_y(side, Vector3.ZERO, [Vector2(0.05 * w, 0.02), Vector2(0.06 * w, -0.03), Vector2(0.056 * w, -0.13), Vector2(0.047 * w, -0.26), Vector2(0.043, -0.31)], m_team)
 		_box(side, Vector3(0.0, -0.17, -0.052 * w), Vector3(0.02, 0.16, 0.01), m_accent)  # sleeve stripe
 	fore_l = _pivot(arm_l, Vector3(0, -0.3, 0))
 	fore_r = _pivot(arm_r, Vector3(0, -0.3, 0))
 	for f in [fore_l, fore_r]:
 		_sphere(f, Vector3(0, 0.0, 0.01), Vector3(0.05, 0.05, 0.055), m_dark)   # elbow pad
-		_capsule(f, Vector3(0, -0.12, 0), 0.047, 0.26, m_skin)
+		_lathe_y(f, Vector3.ZERO, [Vector2(0.045, 0.01), Vector2(0.05, -0.05), Vector2(0.043, -0.17), Vector2(0.035, -0.245)], m_skin)
 		_box(f, Vector3(0, -0.07, 0), Vector3(0.105, 0.06, 0.105), m_dark)       # wrist guard
 		_box(f, Vector3(0, -0.07, -0.054), Vector3(0.05, 0.02, 0.006), m_accent)
 		_sphere(f, Vector3(0, -0.265, 0), Vector3(0.058, 0.064, 0.052), m_glove)  # glove
@@ -199,7 +308,7 @@ func build(p_variant: int, p_color: Color) -> void:
 	leg_r = _pivot(hips, Vector3(0.1 * w, -0.08, 0))
 	for l in [leg_l, leg_r]:
 		var sgn2 := -1.0 if l == leg_l else 1.0
-		_capsule(l, Vector3(0, -0.2, 0), 0.077 * w, 0.42, m_pants)
+		_lathe_y(l, Vector3.ZERO, [Vector2(0.075 * w, 0.03), Vector2(0.088 * w, -0.04), Vector2(0.08 * w, -0.24), Vector2(0.062 * w, -0.39), Vector2(0.058, -0.42)], _fabric(m_pants))
 		_box(l, Vector3(0.075 * w * sgn2, -0.2, 0), Vector3(0.012, 0.3, 0.035), m_accent)  # side stripe
 		_box(l, Vector3(0.06 * w * sgn2, -0.12, 0.01), Vector3(0.04, 0.1, 0.1), m_dark)   # thigh pocket
 	shin_l = _pivot(leg_l, Vector3(0, -0.4, 0))
@@ -207,7 +316,7 @@ func build(p_variant: int, p_color: Color) -> void:
 	for s in [shin_l, shin_r]:
 		_box(s, Vector3(0, -0.01, -0.062), Vector3(0.135, 0.13, 0.05), m_team)  # knee pad
 		_box(s, Vector3(0, 0.03, -0.088), Vector3(0.1, 0.015, 0.006), m_accent)
-		_capsule(s, Vector3(0, -0.2, 0), 0.063, 0.36, m_pants)
+		_lathe_y(s, Vector3.ZERO, [Vector2(0.058, 0.01), Vector2(0.066, -0.09), Vector2(0.056, -0.24), Vector2(0.045, -0.33)], _fabric(m_pants))
 		_box(s, Vector3(0, -0.3, 0), Vector3(0.12, 0.06, 0.12), m_dark)          # ankle cuff
 		_box(s, Vector3(0, -0.4, -0.04), Vector3(0.13, 0.11, 0.27), m_shoe)
 		_box(s, Vector3(0, -0.38, -0.175), Vector3(0.12, 0.07, 0.03), m_shoe)    # toe cap
@@ -413,6 +522,7 @@ func _process(delta: float) -> void:
 	_crouch_amt = move_toward(_crouch_amt, 1.0 if crouch else 0.0, delta * 6.0)
 	recoil = maxf(0.0, recoil - delta * 8.0)
 	_flinch = move_toward(_flinch, 0.0, delta * 4.5)
+	_update_face(delta)
 	if weapon_node:
 		weapon_node.visible = emote == "" and armed
 	if emote == "victory":
@@ -541,8 +651,86 @@ func _rot(n: Node3D, x: float, z: float, k: float) -> void:
 
 
 # ---------------------------------------------------------------- mesh helpers
+## Smooth lathe shape around the bone's Y axis (limbs, torso). profile = [Vector2(radius, y), …] top to bottom.
+func _lathe_y(parent: Node3D, pos: Vector3, profile: Array, mat: Material, scale_xz := Vector2.ONE, seg := 14) -> MeshInstance3D:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var rows := profile.size()
+	# side: smooth normals from the profile slope (averaged over neighbouring segments)
+	for r in rows:
+		var pr: Vector2 = profile[r]
+		var prev: Vector2 = profile[maxi(0, r - 1)]
+		var next: Vector2 = profile[mini(rows - 1, r + 1)]
+		var d := next - prev     # (dr, dy), profile goes top → bottom
+		for k in seg + 1:
+			var a := TAU * k / seg
+			var radial := Vector3(cos(a) / scale_xz.x, 0.0, sin(a) / scale_xz.y).normalized()
+			st.set_normal((radial * -d.y + Vector3.UP * d.x).normalized())
+			st.set_uv(Vector2(float(k) / seg, float(r) / (rows - 1)))
+			st.add_vertex(Vector3(cos(a) * pr.x * scale_xz.x, pr.y, sin(a) * pr.x * scale_xz.y))
+	for r in rows - 1:
+		for k in seg:
+			var i0 := r * (seg + 1) + k
+			var i1 := i0 + seg + 1
+			# clockwise seen from outside (Godot front faces)
+			st.add_index(i0)
+			st.add_index(i1)
+			st.add_index(i0 + 1)
+			st.add_index(i0 + 1)
+			st.add_index(i1)
+			st.add_index(i1 + 1)
+	# flat caps
+	for end in [0, rows - 1]:
+		var pr2: Vector2 = profile[end]
+		var up := Vector3.UP if end == 0 else Vector3.DOWN
+		var base := rows * (seg + 1) + (0 if end == 0 else seg + 2)
+		st.set_normal(up)
+		st.set_uv(Vector2(0.5, 0.5))
+		st.add_vertex(Vector3(0, pr2.y, 0))
+		for k in seg + 1:
+			var a := TAU * k / seg
+			st.set_normal(up)
+			st.add_vertex(Vector3(cos(a) * pr2.x * scale_xz.x, pr2.y, sin(a) * pr2.x * scale_xz.y))
+		for k in seg:
+			if end == 0:
+				st.add_index(base)
+				st.add_index(base + 1 + k)
+				st.add_index(base + 2 + k)
+			else:
+				st.add_index(base)
+				st.add_index(base + 2 + k)
+				st.add_index(base + 1 + k)
+	return _add_mesh(parent, st.commit(), pos, mat)
+
+
+## Bevelled box (chamfered armour plate) built with the weapon builder.
+func _bevel(parent: Node3D, pos: Vector3, size: Vector3, mat: Material, bevel: float) -> MeshInstance3D:
+	var tmp := Node3D.new()
+	var b := WeaponBuilder.new(tmp)
+	b.bbox(Vector3.ZERO, size, mat, bevel)
+	var mi := b.finish(tmp)
+	var mesh := mi.mesh
+	tmp.free()
+	return _add_mesh(parent, mesh, pos, mat)
+
+
+## Same colour, fabric texture (woven normal map).
+func _fabric(base: StandardMaterial3D) -> StandardMaterial3D:
+	var m: StandardMaterial3D = base.duplicate()
+	m.normal_enabled = true
+	m.normal_texture = WeaponBuilder._noise_tex("fabric", 0.9, 1, true)
+	m.normal_scale = 0.45
+	m.uv1_triplanar = true
+	m.uv1_scale = Vector3.ONE * 16.0
+	return m
+
+
 func _mat(c: Color, rough := 0.7, metal := 0.0, team := false) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
+	# soft rim light so characters read well against any background
+	m.rim_enabled = true
+	m.rim = 0.35
+	m.rim_tint = 0.6
 	m.albedo_color = c
 	m.roughness = rough
 	m.metallic = metal
@@ -604,37 +792,54 @@ func _capsule(parent: Node3D, pos: Vector3, radius: float, height: float, mat: M
 	return _add_mesh(parent, cm, pos, mat)
 
 
+## Merges the parts of a bone into at most two meshes: the main shapes and the
+## small details (which disappear beyond 30 m — a simple LOD). Parts are grouped
+## by material and vertex format so meshes of different kinds never mix.
 func _merge_bone(bone: Node3D) -> void:
-	var groups := {}
+	var groups := {}       # key -> {st, mat, detail}
 	var parts: Array = []
 	for c in bone.get_children():
-		if c is MeshInstance3D and c.mesh != null:
-			parts.append(c)
-			var key: Material = c.material_override
+		if not (c is MeshInstance3D) or c.mesh == null or c.name.begins_with("Face"):
+			continue
+		parts.append(c)
+		var mesh: Mesh = c.mesh
+		var detail: bool = (mesh.get_aabb().size * c.scale).length() < 0.075
+		for si in mesh.get_surface_count():
+			var mat: Material = c.material_override if c.material_override else mesh.surface_get_material(si)
+			var fmt: int = (mesh.surface_get_format(si) if mesh is ArrayMesh else 0xFFFF) & (Mesh.ARRAY_FORMAT_NORMAL | Mesh.ARRAY_FORMAT_TEX_UV | Mesh.ARRAY_FORMAT_TANGENT)
+			var key := "%d_%d_%s" % [mat.get_instance_id() if mat else 0, fmt, detail]
 			if not groups.has(key):
 				var st := SurfaceTool.new()
 				st.begin(Mesh.PRIMITIVE_TRIANGLES)
-				groups[key] = st
-			(groups[key] as SurfaceTool).append_from(c.mesh, 0, c.transform)
+				groups[key] = {"st": st, "mat": mat, "detail": detail}
+			(groups[key].st as SurfaceTool).append_from(mesh, si, c.transform)
 	if parts.size() < 2:
 		return
-	var am := ArrayMesh.new()
-	var mats: Array = []
+	var meshes := {false: ArrayMesh.new(), true: ArrayMesh.new()}
+	var mats := {false: [], true: []}
 	for key in groups.keys():
-		var st: SurfaceTool = groups[key]
-		st.commit(am)
-		mats.append(key)
-	for i in mats.size():
-		am.surface_set_material(i, mats[i])
+		var g: Dictionary = groups[key]
+		(g.st as SurfaceTool).commit(meshes[g.detail])
+		mats[g.detail].append(g.mat)
 	for c in parts:
 		_meshes.erase(c)
 		bone.remove_child(c)
 		c.free()
-	var mi := MeshInstance3D.new()
-	mi.name = "Merged"
-	mi.mesh = am
-	bone.add_child(mi)
-	_meshes.append(mi)
+	for detail in [false, true]:
+		var am: ArrayMesh = meshes[detail]
+		if am.get_surface_count() == 0:
+			continue
+		for i in mats[detail].size():
+			am.surface_set_material(i, mats[detail][i])
+		var mi := MeshInstance3D.new()
+		mi.name = "Details" if detail else "Merged"
+		mi.mesh = am
+		if detail:
+			mi.visibility_range_end = 30.0
+			mi.visibility_range_end_margin = 4.0
+			mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+		bone.add_child(mi)
+		_meshes.append(mi)
 
 
 func _torus(parent: Node3D, pos: Vector3, inner: float, outer: float, mat: Material) -> MeshInstance3D:

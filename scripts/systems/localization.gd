@@ -5,6 +5,7 @@ extends RefCounted
 ## Godot; formatted strings use tr()/TranslationServer.translate() in code.
 
 const RU := {
+	"Inspect weapon": "Осмотреть оружие",
 	"CUSTOMIZE LOOK": "НАСТРОИТЬ ВНЕШНОСТЬ", "HEADGEAR": "ГОЛОВНОЙ УБОР", "SUIT": "КОСТЮМ", "VISOR / GOGGLES GLOW": "ЦВЕТ ВИЗОРА / ОЧКОВ",
 	"CHEST EMBLEM": "ЭМБЛЕМА НА ГРУДИ", "SKIN TONE": "ТОН КОЖИ", "RANDOMIZE": "СЛУЧАЙНО", "RESET LOOK": "СБРОСИТЬ", "BACK TO CHARACTER": "НАЗАД К ПЕРСОНАЖУ",
 	"Headgear, suit colours, visor glow, chest emblem and skin tone. Team colours stay the same so everyone can tell the teams apart.": "Головной убор, цвет костюма, свечение визора, эмблема и тон кожи. Цвета команд не меняются, чтобы команды было легко различать.",

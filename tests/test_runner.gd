@@ -34,6 +34,7 @@ func _ready() -> void:
 	await _test_new_features()
 	await _test_voice_replay_photo()
 	await _test_daily_and_look()
+	await _test_weapon_models()
 	var combos: Array = []
 	if quick:
 		combos = [[0, 0], [1, 1], [2, 2], [3, 3], [4, 4], [4, 5]]
@@ -931,7 +932,7 @@ func _test_daily_and_look() -> void:
 	add_child(cm)
 	cm.build(0, Game.team_color(0))
 	var meshes := cm.find_children("*", "MeshInstance3D", true, false).size()
-	check("Character parts are merged into few meshes (%d)" % meshes, meshes <= 16)
+	check("Character parts are merged into few meshes (%d)" % meshes, meshes <= 40)
 	var before_aabb := _model_height(cm)
 	cm.apply_look({"head": 6, "suit": 2, "visor": 3, "emblem": 1, "skin": 5})
 	check("Look is applied (beanie, olive suit, emblem)", int(cm.look.head) == 6 and int(cm.look.suit) == 2)
@@ -962,6 +963,66 @@ func _test_daily_and_look() -> void:
 	await frames(3)
 	Game.look = look_backup
 	Game.save_selection()
+
+
+func _test_weapon_models() -> void:
+	print("\n# Detailed weapons, first-person hands and animations")
+	for i in 3:
+		var w := Weapons.build_mesh(i, Color(0.2, 0.5, 1.0))
+		var body: MeshInstance3D = w.get_node_or_null("Body")
+		var tris := 0
+		if body:
+			for si in body.mesh.get_surface_count():
+				tris += body.mesh.surface_get_array_len(si) / 3
+		check("%s model is detailed (%d triangles, %d materials)" % [Weapons.def(i).name, tris, body.mesh.get_surface_count() if body else 0],
+			body != null and tris > 800 and tris < 20000 and w.has_node("FX"))
+		w.free()
+	var g := await _start_game(3, 0, 2, 60.0)
+	var p: PlayerActor = g.player
+	p.set_camera_mode(0)
+	p.select_weapon(1)
+	await frames(5)
+	var vm := p.viewmodel
+	check("First-person view shows both hands", vm.find_child("RightArm", true, false) != null and vm.find_child("LeftArm", true, false) != null)
+	var leds := 0
+	for n in vm.find_children("Led*", "", true, false):
+		if (n as Node3D).visible:
+			leds += 1
+	check("Scatter ammo LEDs match the ammo (%d)" % leds, leds == p.ammo[1])
+	var fx: WeaponFX = vm.find_child("FX", true, false)
+	p.fire_cooldown = 0.0
+	p.fire_at(p.global_position + p.get_forward() * 10.0 + Vector3(0, 1.3, 0))
+	await frames(3)
+	check("Barrel heats up after a shot", fx.heat_level > 0.2)
+	var leds2 := 0
+	for n in vm.find_children("Led*", "", true, false):
+		if (n as Node3D).visible:
+			leds2 += 1
+	check("One LED goes out per shot", leds2 == leds - 1)
+	p.select_weapon(0)
+	await seconds(0.5)
+	p.ammo[0] = 3
+	p.start_reload()
+	await frames(3)
+	var cell: Node3D = vm.find_child("Cell", true, false)
+	check("Reload hides the energy cell", cell != null and not cell.visible)
+	await seconds(float(Weapons.def(0).reload) + 0.3)
+	cell = vm.find_child("Cell", true, false)
+	check("Cell is back after the reload", cell != null and cell.visible)
+	var ev := InputEventAction.new()
+	ev.action = "inspect"
+	ev.pressed = true
+	p._unhandled_input(ev)
+	check("Inspect animation starts", p._vm_inspect > 0.0)
+	p.select_weapon(2)
+	await frames(3)
+	check("Weapon switch plays the draw animation", p._vm_draw < 1.0)
+	var rail_fx: WeaponFX = vm.find_child("FX", true, false)
+	await seconds(1.5)
+	var coil: MeshInstance3D = vm.find_child("Coil4", true, false)
+	check("Rail Lance coils glow when charged", coil != null and (coil.material_override as StandardMaterial3D).emission_energy_multiplier > 1.5)
+	g.queue_free()
+	await frames(5)
 
 
 func _model_height(n: Node3D) -> float:

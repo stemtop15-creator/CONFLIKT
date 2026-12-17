@@ -20,6 +20,8 @@ func _ready() -> void:
 		await _shot_new()
 	if what == "v3":
 		await _shot_v3()
+	if what == "v4":
+		await _shot_v4()
 	if what.begins_with("map") and what != "maps":
 		await _shot_map(int(what.substr(3)))
 	get_tree().quit()
@@ -171,3 +173,40 @@ func _shot_v3() -> void:
 	await _save("v3_harbor_overview")
 	g.queue_free()
 	Settings.data.gameplay.language = "en"
+
+
+## New weapons and characters in a real match.
+func _shot_v4() -> void:
+	Game.map_index = 0
+	Game.mode = 0
+	Game.team_size = 5
+	Game.duration_override = 300.0
+	var g: Node = load(Game.GAME_SCENE).instantiate()
+	add_child(g)
+	await _wait(240)
+	g.player.set_camera_mode(0)
+	g.player.select_weapon(0)
+	await _wait(30)
+	await _save("v4_fps_blaster")
+	g.player.select_weapon(2)
+	await _wait(30)
+	await _save("v4_fps_rail")
+	# close look at a teammate
+	var mate: Node3D = null
+	for a in g.actors:
+		if a != g.player and a.team == g.player.team and not a.is_out:
+			mate = a
+			break
+	var cam := Camera3D.new()
+	g.add_child(cam)
+	g.hud.visible = false
+	for a in g.actors:
+		a.set_frozen(true)
+	await _wait(2)
+	var fwd: Vector3 = mate.get_forward()
+	cam.global_position = mate.global_position + fwd * 2.4 + Vector3(0.7, 1.5, 0)
+	cam.look_at(mate.global_position + Vector3(0, 1.1, 0))
+	cam.make_current()
+	await _wait(20)
+	await _save("v4_character")
+	g.queue_free()

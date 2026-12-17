@@ -213,6 +213,8 @@ func _spawn_actors() -> void:
 	player.setup_player(self, pteam, pcolor, Game.character)
 	player.model.set_trim(Game.active_trim_id())
 	player.model.apply_look(Game.look)
+	player._view_weapon = -1
+	player._refresh_viewmodel()
 	add_child(player)
 	actors.append(player)
 	# Online: one RemoteActor per connected client.
