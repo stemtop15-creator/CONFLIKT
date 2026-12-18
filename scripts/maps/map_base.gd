@@ -420,40 +420,115 @@ func _wall_point(pos: Vector3, size: Vector3, side: int, along: float, t: float)
 
 
 func container(pos: Vector3, rot_y: float, c: Color, stack := 1) -> void:
-	var body := mat(c, 0.6, 0.35)
-	var dark := mat(c.darkened(0.3), 0.6, 0.35)
+	# shared materials keep the number of draw calls low (one batch per material)
+	var body := mat(c, 0.6, 0.35, 0.0, true)
+	var rib := body
+	var frame := mat(Color(0.16, 0.17, 0.19), 0.55, 0.5)
+	var steel := mat(Color(0.2, 0.21, 0.23), 0.5, 0.7)
+	var grime := mat(Color(0.24, 0.2, 0.16), 0.95, 0.1, 0.0, true)
+	var plate := mat(Color(0.9, 0.9, 0.86), 0.7)
+	var ink := mat(Color(0.12, 0.12, 0.13), 0.8)
 	var b := Basis.from_euler(Vector3(0, rot_y, 0))
+	var L := 6.1
+	var H := 2.6
+	var W := 2.44
 	for level in stack:
-		var base := pos + Vector3(0, level * 2.6, 0)
-		block(base, Vector3(6.1, 2.6, 2.44), body, rot_y)
+		var base := pos + Vector3(0, level * H, 0)
+		block(base, Vector3(L, H, W), body, rot_y)
+		var P := func(local: Vector3, size: Vector3, m: Material, rx := 0.0, rz := 0.0) -> void:
+			deco(base + b * local, size, m, rot_y, rx, rz)
+		# frame: corner posts, top/bottom rails, corner castings
+		for sx: float in [-1.0, 1.0]:
+			for sz: float in [-1.0, 1.0]:
+				P.call(Vector3(sx * (L * 0.5 - 0.08), H * 0.5, sz * (W * 0.5 - 0.06)), Vector3(0.17, H, 0.15), frame)
+				for yy: float in [0.08, H - 0.08]:
+					P.call(Vector3(sx * (L * 0.5 - 0.09), yy, sz * (W * 0.5 - 0.06)), Vector3(0.22, 0.17, 0.2), steel)
+			for yy: float in [0.08, H - 0.07]:
+				P.call(Vector3(0, yy, sx * (W * 0.5 + 0.005)), Vector3(L - 0.1, 0.15, 0.1), frame)
+				P.call(Vector3(sx * (L * 0.5 - 0.02), yy, 0), Vector3(0.1, 0.15, W - 0.1), frame)
+		# corrugated long walls
+		var ribs := 17
+		for i in ribs:
+			var x := -L * 0.5 + 0.35 + i * (L - 0.7) / (ribs - 1)
+			for sz: float in [-1.0, 1.0]:
+				P.call(Vector3(x, H * 0.5, sz * (W * 0.5 + 0.03)), Vector3(0.16, H - 0.36, 0.06), rib)
+		# roof ridges
 		for i in 9:
-			var x := -2.7 + i * 0.675
-			deco(base + b * Vector3(x, 1.3, 1.24), Vector3(0.12, 2.3, 0.06), dark, rot_y)
-			deco(base + b * Vector3(x, 1.3, -1.24), Vector3(0.12, 2.3, 0.06), dark, rot_y)
-		deco(base + b * Vector3(3.07, 1.3, 0), Vector3(0.06, 2.4, 2.2), dark, rot_y)
+			P.call(Vector3(-L * 0.5 + 0.5 + i * (L - 1.0) / 8.0, H + 0.015, 0), Vector3(0.26, 0.04, W - 0.2), rib)
+		# door end (+X): two leaves, locking rods, handles, hinges
+		for sz: float in [-1.0, 1.0]:
+			P.call(Vector3(L * 0.5 + 0.02, H * 0.5, sz * 0.58), Vector3(0.04, H - 0.32, 1.12), rib)
+			for rz: float in [0.28, 0.86]:
+				P.call(Vector3(L * 0.5 + 0.07, H * 0.5, sz * rz), Vector3(0.05, H - 0.4, 0.05), steel)
+				P.call(Vector3(L * 0.5 + 0.08, 1.05, sz * rz + sz * 0.08), Vector3(0.05, 0.05, 0.2), steel)
+				P.call(Vector3(L * 0.5 + 0.07, 0.3, sz * rz), Vector3(0.08, 0.1, 0.1), steel)
+				P.call(Vector3(L * 0.5 + 0.07, H - 0.3, sz * rz), Vector3(0.08, 0.1, 0.1), steel)
+			for hy: float in [0.45, 1.3, 2.15]:
+				P.call(Vector3(L * 0.5 + 0.05, hy, sz * (W * 0.5 - 0.16)), Vector3(0.07, 0.14, 0.1), steel)
+		# back end (-X): vertical ribs
+		for i in 6:
+			P.call(Vector3(-L * 0.5 - 0.03, H * 0.5, -W * 0.5 + 0.3 + i * (W - 0.6) / 5.0), Vector3(0.06, H - 0.36, 0.14), rib)
+		# dirt along the bottom, ID plate with "text"
+		P.call(Vector3(0, 0.2, 0), Vector3(L + 0.02, 0.4, W + 0.08), grime)
+		for sz: float in [-1.0, 1.0]:
+			P.call(Vector3(L * 0.5 - 0.9, H - 0.42, sz * (W * 0.5 + 0.065)), Vector3(1.1, 0.32, 0.01), plate)
+			for li in 3:
+				P.call(Vector3(L * 0.5 - 0.95 + li * 0.05, H - 0.36 - li * 0.07, sz * (W * 0.5 + 0.072)), Vector3(0.8 - li * 0.2, 0.035, 0.01), ink)
 
 
 func crate(pos: Vector3, s: float, rot_y := 0.0) -> void:
-	var wood := mat(Color(0.62, 0.45, 0.26), 0.9)
-	var dark := mat(Color(0.42, 0.29, 0.16), 0.9)
+	var wood := mat(Color(0.62, 0.45, 0.26), 0.9, 0.0, 0.0, true)
+	var batten := mat(Color(0.48, 0.33, 0.18), 0.9, 0.0, 0.0, true)
+	var groove := mat(Color(0.3, 0.2, 0.11), 0.95)
+	var nail := mat(Color(0.35, 0.36, 0.38), 0.4, 0.8)
 	block(pos, Vector3(s, s, s), wood, rot_y)
 	var b := Basis.from_euler(Vector3(0, rot_y, 0))
-	deco(pos + b * Vector3(0, s * 0.5, s * 0.5 + 0.02), Vector3(s * 0.95, 0.1, 0.04), dark, rot_y)
-	deco(pos + b * Vector3(0, s * 0.5, -s * 0.5 - 0.02), Vector3(s * 0.95, 0.1, 0.04), dark, rot_y)
-	deco(pos + b * Vector3(s * 0.5 + 0.02, s * 0.5, 0), Vector3(0.04, 0.1, s * 0.95), dark, rot_y)
+	var t := s * 0.085
+	var h := s * 0.5
+	var c := pos + Vector3(0, h, 0)
+	# 12 edge battens
+	for a: float in [-1.0, 1.0]:
+		for d: float in [-1.0, 1.0]:
+			deco(c + b * Vector3(0, a * (h - t * 0.4), d * (h + t * 0.3)), Vector3(s + t * 0.6, t, t), batten, rot_y)
+			deco(c + b * Vector3(a * (h + t * 0.3), d * (h - t * 0.4), 0), Vector3(t, t, s), batten, rot_y)
+			deco(c + b * Vector3(a * (h + t * 0.3), 0, d * (h + t * 0.3)), Vector3(t, s, t), batten, rot_y)
+	# diagonal braces and plank grooves on the four sides
+	for side in 4:
+		var yaw := rot_y + side * PI * 0.5
+		var nb := Basis.from_euler(Vector3(0, yaw, 0))
+		deco(c + nb * Vector3(0, 0, h + t * 0.3), Vector3(s * 1.25, t * 0.9, t * 0.8), batten, yaw, 0.0, PI * 0.25 * (1.0 if side % 2 == 0 else -1.0))
+		for g in 2:
+			deco(c + nb * Vector3(0, (g - 0.5) * s * 0.33, h + 0.005), Vector3(s - t * 2.0, 0.012, 0.01), groove, yaw)
+		for nx: float in [-1.0, 1.0]:
+			for ny: float in [-1.0, 1.0]:
+				deco(c + nb * Vector3(nx * (h - t * 0.5), ny * (h - t * 0.5), h + t * 0.8), Vector3(0.025, 0.025, 0.01), nail, yaw)
+	# lid planks
+	for i in 3:
+		deco(c + b * Vector3(0, h + 0.006, (i - 1) * s * 0.32), Vector3(s - t * 2.0, 0.01, 0.012), groove, rot_y)
 
 
 func tree(pos: Vector3, h := 5.0, kind := 0) -> void:
-	var trunk := mat(Color(0.42, 0.3, 0.2), 0.95)
-	cylinder(pos, 0.22, h * 0.45, trunk, true, 6, 0.16)
+	var trunk := mat(Color(0.42, 0.3, 0.2), 0.95, 0.0, 0.0, true)
+	cylinder(pos, 0.24, h * 0.45, trunk, true, 9, 0.15)
+	# root flare and two branches
+	for i in 4:
+		var a := i * TAU / 4.0 + pos.x
+		deco(pos + Vector3(cos(a) * 0.22, 0.1, sin(a) * 0.22), Vector3(0.12, 0.2, 0.3), trunk, -a, 0.6)
 	var leaf_colors := [Color(0.3, 0.55, 0.22), Color(0.36, 0.62, 0.26), Color(0.24, 0.46, 0.2)]
-	var leaves := mat(leaf_colors[int(absf(pos.x * 3.0 + pos.z)) % 3], 0.9)
+	var ci := int(absf(pos.x * 3.0 + pos.z)) % 3
+	var leaves := mat(leaf_colors[ci], 0.9, 0.0, 0.0, true)
+	var leaves2 := mat(leaf_colors[(ci + 1) % 3], 0.9, 0.0, 0.0, true)
 	if kind == 0:
-		blob(pos + Vector3(0, h * 0.62, 0), Vector3(h * 0.32, h * 0.3, h * 0.32), leaves, 7)
-		blob(pos + Vector3(h * 0.12, h * 0.8, -h * 0.05), Vector3(h * 0.22, h * 0.2, h * 0.22), leaves, 6)
+		deco(pos + Vector3(0.35, h * 0.5, 0.1), Vector3(0.1, 0.9, 0.1), trunk, 0.4, 0.0, -0.7)
+		deco(pos + Vector3(-0.3, h * 0.55, -0.1), Vector3(0.09, 0.8, 0.09), trunk, -0.6, 0.0, 0.7)
+		blob(pos + Vector3(0, h * 0.62, 0), Vector3(h * 0.3, h * 0.27, h * 0.3), leaves, 9)
+		blob(pos + Vector3(h * 0.14, h * 0.8, -h * 0.05), Vector3(h * 0.21, h * 0.19, h * 0.21), leaves2, 8)
+		blob(pos + Vector3(-h * 0.16, h * 0.7, h * 0.1), Vector3(h * 0.19, h * 0.17, h * 0.19), leaves2, 8)
+		blob(pos + Vector3(h * 0.05, h * 0.52, h * 0.18), Vector3(h * 0.17, h * 0.14, h * 0.17), leaves, 7)
 	else:
-		cone(pos + Vector3(0, h * 0.3, 0), h * 0.3, h * 0.5, leaves, 7)
-		cone(pos + Vector3(0, h * 0.55, 0), h * 0.23, h * 0.45, leaves, 7)
+		cone(pos + Vector3(0, h * 0.25, 0), h * 0.32, h * 0.42, leaves, 9)
+		cone(pos + Vector3(0, h * 0.45, 0), h * 0.26, h * 0.38, leaves2, 9)
+		cone(pos + Vector3(0, h * 0.65, 0), h * 0.18, h * 0.35, leaves, 9)
 
 
 func palm(pos: Vector3, h := 6.0) -> void:
@@ -490,12 +565,21 @@ func fence(a: Vector3, b: Vector3, m: Material, h := 2.2, solid := true) -> void
 	var yaw := atan2(d.x, d.z)
 	var mid := (a + b) * 0.5
 	var posts := int(length / 3.0) + 1
-	var post_m := mat(Color(0.35, 0.36, 0.38), 0.5, 0.6)
+	var post_m := mat(Color(0.35, 0.36, 0.38), 0.45, 0.65)
+	var foot := mat(Color(0.5, 0.5, 0.48), 0.95, 0.0, 0.0, true)
 	for i in posts + 1:
 		var p := a + d * (float(i) / posts)
-		block(p, Vector3(0.15, h, 0.15), post_m, yaw, false)
-	deco(mid + Vector3(0, h - 0.1, 0), Vector3(0.08, 0.08, length), post_m, yaw)
-	deco(mid + Vector3(0, h * 0.5, 0), Vector3(0.04, h * 0.85, length), m, yaw)
+		cylinder(p, 0.06, h + 0.1, post_m, false, 8)
+		cylinder(p + Vector3(0, h + 0.1, 0), 0.075, 0.05, post_m, false, 8)
+		deco(p + Vector3(0, 0.06, 0), Vector3(0.3, 0.12, 0.5), foot, yaw)
+		if i < posts and h > 1.5:
+			# diagonal brace in every other panel
+			if i % 2 == 0:
+				var q := a + d * ((i + 0.5) / posts)
+				deco(q + Vector3(0, h * 0.5, 0), Vector3(0.035, 0.035, sqrt(pow(length / posts, 2) + h * h) * 0.92), post_m, yaw, atan2(h, length / posts))
+	deco(mid + Vector3(0, h - 0.05, 0), Vector3(0.07, 0.07, length), post_m, yaw)
+	deco(mid + Vector3(0, 0.12, 0), Vector3(0.05, 0.05, length), post_m, yaw)
+	deco(mid + Vector3(0, h * 0.5, 0), Vector3(0.04, h * 0.88, length), m, yaw)
 	if solid:
 		collider_box(_xf(mid + Vector3(0, h * 0.5, 0), yaw), Vector3(0.3, h, length))
 
@@ -505,36 +589,100 @@ var lamp_positions: Array = []
 
 func lamp_post(pos: Vector3, light := false, c := Color(1.0, 0.85, 0.6)) -> void:
 	lamp_positions.append(pos)
-	var pole := mat(Color(0.25, 0.27, 0.3), 0.5, 0.7)
-	cylinder(pos, 0.1, 5.5, pole, true, 6)
-	deco(pos + Vector3(0.6, 5.5, 0), Vector3(1.4, 0.12, 0.25), pole)
-	deco(pos + Vector3(1.1, 5.38, 0), Vector3(0.5, 0.12, 0.35), emissive(c, 4.0))
+	var pole := mat(Color(0.25, 0.27, 0.3), 0.45, 0.7)
+	var base_m := mat(Color(0.2, 0.21, 0.23), 0.6, 0.6)
+	var concrete := mat(Color(0.55, 0.55, 0.53), 0.95, 0.0, 0.0, true)
+	cylinder(pos, 0.32, 0.18, concrete, false, 12)
+	cylinder(pos + Vector3(0, 0.18, 0), 0.17, 0.5, base_m, true, 12, 0.13)
+	torus(pos + Vector3(0, 0.68, 0), 0.1, 0.15, base_m, 0.0, 12)
+	cylinder(pos + Vector3(0, 0.68, 0), 0.105, 4.9, pole, true, 10, 0.07)
+	torus(pos + Vector3(0, 3.2, 0), 0.07, 0.11, base_m, 0.0, 10)
+	# service box and a small sign
+	deco(pos + Vector3(0, 1.3, 0.13), Vector3(0.16, 0.32, 0.08), base_m)
+	deco(pos + Vector3(0, 1.3, 0.175), Vector3(0.08, 0.03, 0.01), mat(Color(0.9, 0.75, 0.1), 0.6))
+	# curved arm (3 segments) and a lamp head
+	deco(pos + Vector3(0.1, 5.5, 0), Vector3(0.3, 0.08, 0.08), pole, 0.0, 0.0, 0.35)
+	deco(pos + Vector3(0.5, 5.62, 0), Vector3(0.6, 0.08, 0.08), pole, 0.0, 0.0, 0.1)
+	deco(pos + Vector3(0.95, 5.6, 0), Vector3(0.4, 0.08, 0.08), pole, 0.0, 0.0, -0.15)
+	deco(pos + Vector3(1.15, 5.5, 0), Vector3(0.7, 0.16, 0.38), base_m)
+	deco(pos + Vector3(1.15, 5.6, 0), Vector3(0.5, 0.06, 0.3), pole)
+	deco(pos + Vector3(1.15, 5.41, 0), Vector3(0.6, 0.04, 0.3), emissive(c, 4.0))
 	if light:
 		var ol := OmniLight3D.new()
 		ol.light_color = c
 		ol.light_energy = 2.2
 		ol.omni_range = 11.0
 		ol.shadow_enabled = false
-		ol.position = pos + Vector3(1.1, 5.0, 0)
+		ol.position = pos + Vector3(1.15, 5.0, 0)
 		add_child(ol)
 
 
 func car(pos: Vector3, rot_y: float, c: Color) -> void:
-	var body := mat(c, 0.35, 0.5)
-	var glass := glass_mat(Color(0.15, 0.2, 0.28))
-	var tyre := mat(Color(0.08, 0.08, 0.09), 0.9)
+	var body := mat(c, 0.3, 0.55)
+	var glass := glass_mat(Color(0.12, 0.16, 0.22))
+	var tyre := mat(Color(0.07, 0.07, 0.08), 0.9)
+	var trim := mat(Color(0.1, 0.1, 0.11), 0.6, 0.2)
+	var chrome := mat(Color(0.75, 0.77, 0.8), 0.2, 1.0)
+	var plate := mat(Color(0.92, 0.92, 0.88), 0.6)
 	var b := Basis.from_euler(Vector3(0, rot_y, 0))
-	block(pos + Vector3(0, 0.35, 0), Vector3(1.9, 0.75, 4.3), body, rot_y)
-	deco(pos + b * Vector3(0, 1.45, 0.2), Vector3(1.7, 0.7, 2.2), glass, rot_y)
-	deco(pos + b * Vector3(0, 1.82, 0.2), Vector3(1.65, 0.06, 2.0), body, rot_y)
+	var P := func(local: Vector3, size: Vector3, m: Material, rx := 0.0, rz := 0.0) -> void:
+		deco(pos + b * local, size, m, rot_y, rx, rz)
+	# collision body
+	collider_box(_xf(pos + b * Vector3(0, 0.75, 0), rot_y), Vector3(1.9, 1.1, 4.3))
+	# lower body, hood and trunk
+	P.call(Vector3(0, 0.62, 0), Vector3(1.9, 0.5, 4.3), body)
+	P.call(Vector3(0, 0.92, -1.5), Vector3(1.84, 0.12, 1.3), body, -0.06)
+	P.call(Vector3(0, 0.92, 1.65), Vector3(1.84, 0.12, 1.0), body, 0.05)
+	P.call(Vector3(0, 0.9, 0.25), Vector3(1.88, 0.1, 1.9), body)
+	# cabin: roof, slanted windscreens, side glass and pillars
+	P.call(Vector3(0, 1.62, 0.31), Vector3(1.6, 0.07, 1.52), body)
+	P.call(Vector3(0, 1.285, -0.75), Vector3(1.62, 0.05, 0.88), glass, -0.81)
+	P.call(Vector3(0, 1.29, 1.31), Vector3(1.62, 0.05, 0.8), glass, 0.91)
+	for sx: float in [-1.0, 1.0]:
+		P.call(Vector3(sx * 0.8, 1.27, 0.31), Vector3(0.04, 0.6, 1.5), glass)
+		P.call(Vector3(sx * 0.81, 1.27, 0.3), Vector3(0.06, 0.62, 0.08), body)
+		P.call(Vector3(sx * 0.8, 1.29, -0.75), Vector3(0.07, 0.07, 0.88), body, -0.81)
+		P.call(Vector3(sx * 0.8, 1.29, 1.31), Vector3(0.07, 0.07, 0.8), body, 0.91)
+		# wheel arches, door seams, handles, mirrors, side skirt
+		for wz: float in [-1.35, 1.35]:
+			P.call(Vector3(sx * 0.955, 0.62, wz), Vector3(0.02, 0.32, 0.98), trim)
+		P.call(Vector3(sx * 0.952, 0.75, -0.1), Vector3(0.012, 0.52, 0.02), trim)
+		P.call(Vector3(sx * 0.952, 0.75, 0.75), Vector3(0.012, 0.52, 0.02), trim)
+		P.call(Vector3(sx * 0.965, 0.95, -0.2), Vector3(0.03, 0.04, 0.16), chrome)
+		P.call(Vector3(sx * 0.965, 0.95, 0.65), Vector3(0.03, 0.04, 0.16), chrome)
+		P.call(Vector3(sx * 1.02, 1.12, -0.55), Vector3(0.16, 0.12, 0.08), body)
+		P.call(Vector3(sx * 0.955, 0.42, 0.0), Vector3(0.03, 0.08, 1.6), trim)
+	# bumpers, grille, plates, lights
+	P.call(Vector3(0, 0.46, -2.18), Vector3(1.96, 0.2, 0.16), trim)
+	P.call(Vector3(0, 0.46, 2.18), Vector3(1.96, 0.2, 0.16), trim)
+	P.call(Vector3(0, 0.74, -2.155), Vector3(0.9, 0.18, 0.02), trim)
+	for gi in 4:
+		P.call(Vector3(0, 0.68 + gi * 0.04, -2.165), Vector3(0.86, 0.012, 0.01), chrome)
+	P.call(Vector3(0, 0.46, -2.265), Vector3(0.5, 0.13, 0.01), plate)
+	P.call(Vector3(0, 0.7, 2.157), Vector3(0.5, 0.13, 0.01), plate)
+	for sx: float in [-1.0, 1.0]:
+		P.call(Vector3(sx * 0.66, 0.78, -2.155), Vector3(0.38, 0.13, 0.03), emissive(Color(1, 1, 0.85), 2.0))
+		P.call(Vector3(sx * 0.66, 0.8, 2.155), Vector3(0.36, 0.12, 0.03), emissive(Color(1, 0.1, 0.1), 1.5))
+		P.call(Vector3(sx * 0.85, 0.66, -2.16), Vector3(0.12, 0.06, 0.02), emissive(Color(1, 0.55, 0.1), 1.2))
+	# wheels with rims
 	for wx: float in [-0.92, 0.92]:
 		for wz: float in [-1.35, 1.35]:
 			var wp: Vector3 = pos + b * Vector3(wx, 0.36, wz)
-			add_mesh(_wheel_mesh(), Transform3D(b * Basis.from_euler(Vector3(0, 0, PI * 0.5)), wp), tyre)
-	deco(pos + b * Vector3(0.6, 0.85, -2.16), Vector3(0.4, 0.15, 0.04), emissive(Color(1, 1, 0.85), 2.0), rot_y)
-	deco(pos + b * Vector3(-0.6, 0.85, -2.16), Vector3(0.4, 0.15, 0.04), emissive(Color(1, 1, 0.85), 2.0), rot_y)
-	deco(pos + b * Vector3(0.6, 0.85, 2.16), Vector3(0.4, 0.12, 0.04), emissive(Color(1, 0.1, 0.1), 1.5), rot_y)
-	deco(pos + b * Vector3(-0.6, 0.85, 2.16), Vector3(0.4, 0.12, 0.04), emissive(Color(1, 0.1, 0.1), 1.5), rot_y)
+			var wb := b * Basis.from_euler(Vector3(0, 0, PI * 0.5))
+			add_mesh(_wheel_mesh(), Transform3D(wb, wp), tyre)
+			add_mesh(_rim_mesh(), Transform3D(wb, wp + b * Vector3(signf(wx) * 0.03, 0, 0)), chrome)
+
+
+var _rim: CylinderMesh = null
+func _rim_mesh() -> CylinderMesh:
+	if _rim == null:
+		_rim = CylinderMesh.new()
+		_rim.top_radius = 0.22
+		_rim.bottom_radius = 0.22
+		_rim.height = 0.3
+		_rim.radial_segments = 12
+		_rim.rings = 1
+	return _rim
 
 
 var _wheel: CylinderMesh = null
@@ -544,34 +692,61 @@ func _wheel_mesh() -> CylinderMesh:
 		_wheel.top_radius = 0.36
 		_wheel.bottom_radius = 0.36
 		_wheel.height = 0.28
-		_wheel.radial_segments = 10
+		_wheel.radial_segments = 16
 		_wheel.rings = 1
 	return _wheel
 
 
 func bench(pos: Vector3, rot_y: float) -> void:
-	var wood := mat(Color(0.6, 0.42, 0.25), 0.9)
+	var wood := mat(Color(0.6, 0.42, 0.25), 0.9, 0.0, 0.0, true)
 	var metal := mat(Color(0.2, 0.2, 0.22), 0.5, 0.6)
 	var b := Basis.from_euler(Vector3(0, rot_y, 0))
-	block(pos + b * Vector3(0, 0.42, 0), Vector3(2.0, 0.08, 0.5), wood, rot_y)
-	deco(pos + b * Vector3(0, 0.8, 0.22), Vector3(2.0, 0.35, 0.06), wood, rot_y)
-	deco(pos + b * Vector3(-0.85, 0.21, 0), Vector3(0.08, 0.42, 0.45), metal, rot_y)
-	deco(pos + b * Vector3(0.85, 0.21, 0), Vector3(0.08, 0.42, 0.45), metal, rot_y)
+	for i in 4:
+		deco(pos + b * Vector3(0, 0.44, -0.18 + i * 0.12), Vector3(2.0, 0.05, 0.1), wood, rot_y)
+	for i in 3:
+		deco(pos + b * Vector3(0, 0.62 + i * 0.13, 0.26), Vector3(2.0, 0.1, 0.04), wood, rot_y, -0.15)
+	for sx: float in [-0.85, 0.85]:
+		deco(pos + b * Vector3(sx, 0.21, -0.12), Vector3(0.07, 0.42, 0.06), metal, rot_y)
+		deco(pos + b * Vector3(sx, 0.4, 0.2), Vector3(0.07, 0.8, 0.06), metal, rot_y, -0.15)
+		deco(pos + b * Vector3(sx, 0.4, 0.04), Vector3(0.07, 0.06, 0.42), metal, rot_y)
+		deco(pos + b * Vector3(sx, 0.64, -0.05), Vector3(0.08, 0.05, 0.38), metal, rot_y)
 	collider_box(_xf(pos + Vector3(0, 0.25, 0), rot_y), Vector3(2.0, 0.5, 0.55))
 
 
 func barrier(pos: Vector3, rot_y: float, c := Color(0.82, 0.82, 0.8)) -> void:
-	var m := mat(c, 0.9)
-	block(pos, Vector3(2.4, 0.35, 0.7), m, rot_y)
-	block(pos + Vector3(0, 0.35, 0), Vector3(2.4, 0.6, 0.35), m, rot_y)
-	deco(pos + Vector3(0, 0.75, 0), Vector3(2.42, 0.12, 0.37), mat(Color(0.95, 0.3, 0.2), 0.8), rot_y)
+	var m := mat(c, 0.9, 0.0, 0.0, true)
+	var stripe_m := mat(Color(0.95, 0.3, 0.2), 0.8)
+	var refl := mat(Color(1.0, 0.85, 0.2), 0.4, 0.0, 0.4)
+	var dark := mat(c.darkened(0.6), 0.95)
+	var b := Basis.from_euler(Vector3(0, rot_y, 0))
+	# jersey barrier profile: wide foot, sloped faces, narrow top
+	block(pos, Vector3(2.4, 0.18, 0.7), m, rot_y)
+	for sz: float in [-1.0, 1.0]:
+		deco(pos + b * Vector3(0, 0.32, sz * 0.24), Vector3(2.4, 0.34, 0.12), m, rot_y, -sz * 0.55)
+		deco(pos + b * Vector3(0, 0.66, sz * 0.15), Vector3(2.4, 0.4, 0.06), m, rot_y, -sz * 0.08)
+		deco(pos + b * Vector3(0.75, 0.6, sz * 0.2), Vector3(0.25, 0.08, 0.01), refl, rot_y, -sz * 0.08)
+		deco(pos + b * Vector3(-0.75, 0.6, sz * 0.2), Vector3(0.25, 0.08, 0.01), refl, rot_y, -sz * 0.08)
+	box(pos + b * Vector3(0, 0.5, 0), Vector3(2.4, 0.62, 0.3), m, rot_y)
+	deco(pos + b * Vector3(0, 0.84, 0), Vector3(2.42, 0.1, 0.32), stripe_m, rot_y)
+	for hx: float in [-0.7, 0.7]:
+		deco(pos + b * Vector3(hx, 0.05, 0), Vector3(0.3, 0.1, 0.72), dark, rot_y)
+	for ex: float in [-1.0, 1.0]:
+		deco(pos + b * Vector3(ex * 1.2, 0.5, 0), Vector3(0.02, 0.5, 0.18), dark, rot_y)
 
 
 func barrel(pos: Vector3, c: Color) -> void:
-	var m := mat(c, 0.6, 0.3)
-	cylinder(pos, 0.32, 0.95, m, true, 10)
-	torus(pos + Vector3(0, 0.3, 0), 0.31, 0.35, mat(c.darkened(0.3), 0.6, 0.3))
-	torus(pos + Vector3(0, 0.68, 0), 0.31, 0.35, mat(c.darkened(0.3), 0.6, 0.3))
+	var m := mat(c, 0.55, 0.35, 0.0, true)
+	var rim := mat(c.darkened(0.3), 0.5, 0.45)
+	var label := mat(Color(0.92, 0.9, 0.8), 0.7)
+	var cap := mat(Color(0.25, 0.26, 0.28), 0.4, 0.8)
+	cylinder(pos, 0.32, 0.95, m, true, 18)
+	torus(pos + Vector3(0, 0.02, 0), 0.3, 0.34, rim, 0.0, 18)
+	torus(pos + Vector3(0, 0.32, 0), 0.315, 0.345, rim, 0.0, 18)
+	torus(pos + Vector3(0, 0.64, 0), 0.315, 0.345, rim, 0.0, 18)
+	torus(pos + Vector3(0, 0.94, 0), 0.29, 0.335, rim, 0.0, 18)
+	cylinder(pos + Vector3(0, 0.4, 0), 0.323, 0.16, label, false, 18)
+	cylinder(pos + Vector3(0.14, 0.95, 0.05), 0.05, 0.03, cap, false, 8)
+	cylinder(pos + Vector3(-0.15, 0.95, -0.05), 0.03, 0.025, cap, false, 8)
 
 
 func stripe(pos: Vector3, size: Vector3, m: Material, rot_y := 0.0) -> void:
