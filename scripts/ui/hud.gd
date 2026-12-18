@@ -507,13 +507,20 @@ func _on_cam_mode(mode: int) -> void:
 
 
 # ----------------------------------------------------------------- update
+## Sets a label's colour only when it changes (each change re-lays out the UI).
+func _col(c: Control, col: Color) -> void:
+	if c.get_meta("_col", Color(-1, -1, -1)) != col:
+		c.set_meta("_col", col)
+		c.add_theme_color_override("font_color", col)
+
+
 func _process(delta: float) -> void:
 	if m == null or m.player == null:
 		return
 	var p: PlayerActor = m.player
 	var tt: String = m.mode.timer_text()
 	_timer.text = tt if tt != "" else UIKit.format_time(m.time_left)
-	_timer.add_theme_color_override("font_color", Color(1.0, 0.4, 0.35) if m.time_left < 30.0 and m.state == "playing" else Color.WHITE)
+	_col(_timer, Color(1.0, 0.4, 0.35) if m.time_left < 30.0 and m.state == "playing" else Color.WHITE)
 	_blue_score.text = m.mode.score_text(0)
 	_red_score.text = m.mode.score_text(1)
 	_player_card.text = "%s %d" % [tr("POINTS"), p.score]
@@ -524,7 +531,7 @@ func _process(delta: float) -> void:
 		var w: Dictionary = _item_widgets[i]
 		var it: Dictionary = items[i]
 		w.label.text = ("! " if it.contested else "") + it.text
-		w.label.add_theme_color_override("font_color", it.color)
+		_col(w.label, it.color)
 		w.bar.value = it.progress
 		# Only rebuild the bar style when its colour actually changes.
 		if w.get("fill_color", Color.BLACK) != it.fill:
@@ -567,7 +574,7 @@ func _process(delta: float) -> void:
 		_ammo_label.text = "%d / %d" % [p.ammo[p.weapon_index], int(w.mag)]
 		_reload_bar.value = float(p.ammo[p.weapon_index]) / float(w.mag)
 	for i in _slots.size():
-		_slots[i].add_theme_color_override("font_color", Color.WHITE if i == p.weapon_index else UIKit.MUTED)
+		_col(_slots[i], Color.WHITE if i == p.weapon_index else UIKit.MUTED)
 	_crosshair.hit_flash = maxf(0.0, _crosshair.hit_flash - delta * 3.0)
 	_crosshair.queue_redraw()
 	_crosshair.visible = not p.is_out

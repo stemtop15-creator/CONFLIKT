@@ -10,6 +10,11 @@ const SAVE_PATH := "user://settings.json"
 const RESOLUTIONS := [Vector2i(1280, 720), Vector2i(1366, 768), Vector2i(1600, 900), Vector2i(1920, 1080), Vector2i(2560, 1440)]
 const QUALITY_NAMES := ["LOW", "MEDIUM", "HIGH", "ULTRA"]
 const SHADOW_NAMES := ["OFF", "LOW", "MEDIUM", "HIGH"]
+## 0 = automatic (from the quality preset), otherwise percent of the screen resolution.
+const RENDER_SCALES := [0, 50, 60, 70, 85, 100]
+const RENDER_SCALE_NAMES := ["AUTO", "50%", "60%", "70%", "85%", "100%"]
+const FPS_LIMITS := [0, 30, 60, 90, 120, 144]
+const FPS_LIMIT_NAMES := ["UNLIMITED", "30", "60", "90", "120", "144"]
 const CAMERA_NAMES := ["FIRST PERSON", "THIRD PERSON"]
 const BASE_SENSITIVITY := 0.0022
 
@@ -76,6 +81,8 @@ func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	data = _defaults()
 	load_settings()
+	if not bool(data.graphics.auto_detected) and not is_headless():
+		auto_detect_quality()
 	Localization.install()
 	apply_input_map()
 	apply_all.call_deferred()
@@ -83,7 +90,7 @@ func _ready() -> void:
 
 func _defaults() -> Dictionary:
 	return {
-		"graphics": {"resolution": 3, "fullscreen": true, "quality": 2, "shadows": 2, "vsync": true},
+		"graphics": {"resolution": 3, "fullscreen": true, "quality": 2, "shadows": 2, "vsync": true, "render_scale": 0, "fps_limit": 0, "auto_detected": false},
 		"audio": {"master": 0.8, "music": 0.55, "sfx": 0.8, "voice": 0.9, "ambience": 0.7, "announcer": true},
 		"controls": {"sensitivity": 1.0, "invert_y": false, "bindings": DEFAULT_BINDINGS.duplicate(true)},
 		"gameplay": {"camera": 1, "difficulty": 1, "team_size": 5, "show_names": true, "language": "en",
@@ -142,6 +149,8 @@ func load_settings() -> void:
 	data.graphics.resolution = clampi(data.graphics.resolution, 0, RESOLUTIONS.size() - 1)
 	data.graphics.quality = clampi(data.graphics.quality, 0, 3)
 	data.graphics.shadows = clampi(data.graphics.shadows, 0, 3)
+	data.graphics.render_scale = clampi(int(data.graphics.render_scale), 0, RENDER_SCALES.size() - 1)
+	data.graphics.fps_limit = clampi(int(data.graphics.fps_limit), 0, FPS_LIMITS.size() - 1)
 	data.gameplay.team_size = clampi(data.gameplay.team_size, 2, 10)
 	data.gameplay.difficulty = clampi(data.gameplay.difficulty, 0, 2)
 	data.gameplay.camera = clampi(data.gameplay.camera, 0, 1)
@@ -179,6 +188,8 @@ func _coerce(default_value: Variant, value: Variant, key: String) -> Variant:
 
 func reset_all() -> void:
 	data = _defaults()
+	if not is_headless():
+		auto_detect_quality()
 	apply_input_map()
 	apply_all()
 	save_settings()
@@ -293,13 +304,49 @@ func is_headless() -> bool:
 	return DisplayServer.get_name() == "headless"
 
 
+## First launch: pick settings that suit the graphics card. Integrated GPUs,
+## the browser and software renderers start on LOW, other cards on MEDIUM/HIGH.
+func auto_detect_quality() -> void:
+	var name := RenderingServer.get_video_adapter_name().to_lower()
+	var vendor := RenderingServer.get_video_adapter_vendor().to_lower()
+	var weak := OS.get_name() == "Web" or RenderingServer.get_rendering_device() == null
+	if RenderingServer.get_video_adapter_type() == RenderingDevice.DEVICE_TYPE_INTEGRATED_GPU:
+		weak = true
+	for k in ["intel", "uhd", "iris", "radeon(tm) graphics", "radeon graphics", "vega", "llvmpipe", "swiftshader", "mali", "adreno", "apple m1"]:
+		if name.contains(k):
+			weak = true
+	var mid := name.contains("gtx 9") or name.contains("gtx 10") or name.contains("gt ") or name.contains("rx 5") or name.contains("mx")
+	data.graphics.quality = 0 if weak else (1 if mid else 2)
+	data.graphics.shadows = 1 if weak else 2
+	data.graphics.render_scale = 0
+	data.graphics.auto_detected = true
+	print("Graphics auto-detect: %s (%s) -> %s" % [name, vendor, QUALITY_NAMES[data.graphics.quality]])
+	save_settings()
+
+
+## Resolution scale actually used for 3D (UI always stays sharp).
+func render_scale() -> float:
+	var g: Dictionary = data.graphics
+	var rs := int(RENDER_SCALES[clampi(int(g.render_scale), 0, RENDER_SCALES.size() - 1)])
+	if rs > 0:
+		return rs / 100.0
+	return [0.67, 0.85, 1.0, 1.0][int(g.quality)]
+
+
 func apply_graphics() -> void:
 	var g: Dictionary = data.graphics
 	var q: int = g.quality
 	var vp := get_tree().root
-	vp.msaa_3d = [Viewport.MSAA_DISABLED, Viewport.MSAA_2X, Viewport.MSAA_4X, Viewport.MSAA_4X][q]
-	vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA if q == 0 else Viewport.SCREEN_SPACE_AA_DISABLED
-	vp.scaling_3d_scale = [0.75, 1.0, 1.0, 1.0][q]
+	# MSAA is expensive; LOW/MEDIUM use cheap FXAA instead.
+	vp.msaa_3d = [Viewport.MSAA_DISABLED, Viewport.MSAA_DISABLED, Viewport.MSAA_2X, Viewport.MSAA_4X][q]
+	vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA if q <= 1 else Viewport.SCREEN_SPACE_AA_DISABLED
+	var sc := render_scale()
+	vp.scaling_3d_scale = sc
+	# FSR upscaling keeps a lowered render resolution looking sharp (Forward+ only).
+	vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR if sc < 0.99 and RenderingServer.get_rendering_device() != null else Viewport.SCALING_3D_MODE_BILINEAR
+	vp.fsr_sharpness = 0.3
+	vp.mesh_lod_threshold = [4.0, 2.0, 1.0, 1.0][q]
+	Engine.max_fps = int(FPS_LIMITS[clampi(int(g.fps_limit), 0, FPS_LIMITS.size() - 1)])
 	if is_headless():
 		return
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED if g.vsync else DisplayServer.VSYNC_DISABLED)
@@ -350,6 +397,12 @@ func apply_world() -> void:
 	if _env != null:
 		_env.ssao_enabled = q >= 2
 		_env.glow_enabled = q >= 1
+		# half-resolution SSAO on HIGH, full on ULTRA
+		RenderingServer.environment_set_ssao_quality(RenderingServer.ENV_SSAO_QUALITY_LOW if q < 3 else RenderingServer.ENV_SSAO_QUALITY_MEDIUM, q < 3, 0.5, 2, 50.0, 300.0)
+		RenderingServer.environment_glow_set_use_bicubic_upscale(q >= 3)
+		if q == 0:
+			_env.ssr_enabled = false
+			_env.fog_aerial_perspective = 0.0
 		# ULTRA: real-time global illumination + volumetric fog (Forward+ renderer only).
 		var rd := RenderingServer.get_rendering_device() != null
 		_env.ssil_enabled = q >= 3 and rd
@@ -361,7 +414,8 @@ func apply_world() -> void:
 			_env.volumetric_fog_length = 80.0
 	if _sun != null and is_instance_valid(_sun):
 		_sun.shadow_enabled = s > 0
-		_sun.directional_shadow_mode = [DirectionalLight3D.SHADOW_ORTHOGONAL, DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS, DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS, DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS][s]
-		_sun.directional_shadow_max_distance = [40.0, 55.0, 85.0, 120.0][s]
+		# Fewer cascades = far fewer shadow draw passes (LOW 1, MEDIUM 2, HIGH 4).
+		_sun.directional_shadow_mode = [DirectionalLight3D.SHADOW_ORTHOGONAL, DirectionalLight3D.SHADOW_ORTHOGONAL, DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS, DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS][s]
+		_sun.directional_shadow_max_distance = [40.0, 40.0, 60.0, 110.0][s]
 		RenderingServer.directional_shadow_atlas_set_size([1024, 2048, 4096, 4096][s], true)
-		RenderingServer.directional_soft_shadow_filter_set_quality([RenderingServer.SHADOW_QUALITY_HARD, RenderingServer.SHADOW_QUALITY_SOFT_VERY_LOW, RenderingServer.SHADOW_QUALITY_SOFT_LOW, RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM][s])
+		RenderingServer.directional_soft_shadow_filter_set_quality([RenderingServer.SHADOW_QUALITY_HARD, RenderingServer.SHADOW_QUALITY_HARD, RenderingServer.SHADOW_QUALITY_SOFT_VERY_LOW, RenderingServer.SHADOW_QUALITY_SOFT_LOW][s])

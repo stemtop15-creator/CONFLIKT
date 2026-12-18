@@ -66,6 +66,11 @@ var shin_l: Node3D
 var shin_r: Node3D
 
 var _meshes: Array[MeshInstance3D] = []
+## Shared material of the low-cost shadow casters (one per bone, see _merge_bone).
+static var _shadow_mat: StandardMaterial3D
+static var _far_mat: StandardMaterial3D
+## Distance where characters switch to their simplified one-surface-per-bone look.
+const FAR_LOD := 24.0
 var _team_mats: Array[StandardMaterial3D] = []
 var _accent_mats: Array[StandardMaterial3D] = []
 var _phase := 0.0
@@ -355,6 +360,7 @@ func set_weapon(i: int) -> void:
 	fore_r.add_child(weapon_node)
 	for mi in weapon_node.find_children("*", "MeshInstance3D", true, false):
 		_meshes.append(mi)
+		mi.set_meta("no_shadow", true)   # small detailed parts: not worth extra shadow draws
 	set_first_person(_first_person)
 
 
@@ -500,7 +506,15 @@ func _apply_accent(c: Color) -> void:
 func set_first_person(enable: bool) -> void:
 	_first_person = enable
 	for mi in _meshes:
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY if enable else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		if mi.has_meta("proxied"):
+			# the bone's ShadowProxy casts the shadow; hide the mesh itself in first person
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			mi.visible = not enable
+		elif mi.has_meta("no_shadow"):
+			# held weapon: invisible in first person (the view model is drawn instead), no shadow in third
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY if enable else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		else:
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY if enable else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 
 
 func play_emote(e: String) -> void:
@@ -508,9 +522,20 @@ func play_emote(e: String) -> void:
 
 
 # ---------------------------------------------------------------- animation
+var _skip_acc := 0.0
+var _frame_parity := 0
+
+
 func _process(delta: float) -> void:
 	if hips == null:
 		return
+	# Far-away or hidden characters animate at half rate (saves CPU, not visible).
+	_frame_parity += 1
+	if not visible or (_frame_parity % 2 == 1 and _is_far()):
+		_skip_acc += delta
+		return
+	delta += _skip_acc
+	_skip_acc = 0.0
 	_time += delta
 	var k := 1.0 - exp(-SMOOTH * delta)
 	if trim == "prism":
@@ -836,12 +861,101 @@ func _merge_bone(bone: Node3D) -> void:
 		var mi := MeshInstance3D.new()
 		mi.name = "Details" if detail else "Merged"
 		mi.mesh = am
-		if detail:
-			mi.visibility_range_end = 30.0
-			mi.visibility_range_end_margin = 4.0
-			mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+		mi.visibility_range_end = FAR_LOD
+		mi.visibility_range_end_margin = 2.0
 		bone.add_child(mi)
 		_meshes.append(mi)
+		mi.set_meta("proxied", true)
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_add_shadow_proxy(bone, meshes[false])
+
+
+## Shadows are drawn up to 4 more times per frame (cascades). Instead of the
+## detailed multi-material mesh, every bone casts its shadow with one simple
+## single-surface copy (positions only) — far fewer draw calls.
+func _add_shadow_proxy(bone: Node3D, src: ArrayMesh) -> void:
+	if src.get_surface_count() == 0:
+		return
+	var verts := PackedVector3Array()
+	var norms := PackedVector3Array()
+	var cols := PackedColorArray()
+	var idx := PackedInt32Array()
+	for si in src.get_surface_count():
+		var arr := src.surface_get_arrays(si)
+		var v: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+		var base := verts.size()
+		verts.append_array(v)
+		var nn = arr[Mesh.ARRAY_NORMAL]
+		if nn != null and (nn as PackedVector3Array).size() == v.size():
+			norms.append_array(nn)
+		else:
+			for k in v.size():
+				norms.append(Vector3.UP)
+		var c := _flat_color(src.surface_get_material(si))
+		for k in v.size():
+			cols.append(c)
+		var ii = arr[Mesh.ARRAY_INDEX]
+		if ii != null and (ii as PackedInt32Array).size() > 0:
+			for k in (ii as PackedInt32Array):
+				idx.append(base + k)
+		else:
+			for k in v.size():
+				idx.append(base + k)
+	var out := [] 
+	out.resize(Mesh.ARRAY_MAX)
+	out[Mesh.ARRAY_VERTEX] = verts
+	out[Mesh.ARRAY_INDEX] = idx
+	var am := ArrayMesh.new()
+	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, out)
+	if _shadow_mat == null:
+		_shadow_mat = StandardMaterial3D.new()
+		_shadow_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	am.surface_set_material(0, _shadow_mat)
+	var mi := MeshInstance3D.new()
+	mi.name = "ShadowProxy"
+	mi.mesh = am
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+	mi.visibility_range_end = 70.0
+	bone.add_child(mi)
+	# Far look: the same shape as one vertex-coloured surface (1 draw call per bone).
+	var far_arr := []
+	far_arr.resize(Mesh.ARRAY_MAX)
+	far_arr[Mesh.ARRAY_VERTEX] = verts
+	far_arr[Mesh.ARRAY_NORMAL] = norms
+	far_arr[Mesh.ARRAY_COLOR] = cols
+	far_arr[Mesh.ARRAY_INDEX] = idx
+	var fm := ArrayMesh.new()
+	fm.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, far_arr)
+	if _far_mat == null:
+		_far_mat = StandardMaterial3D.new()
+		_far_mat.vertex_color_use_as_albedo = true
+		_far_mat.roughness = 0.75
+	fm.surface_set_material(0, _far_mat)
+	var far := MeshInstance3D.new()
+	far.name = "FarLOD"
+	far.mesh = fm
+	far.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	far.visibility_range_begin = FAR_LOD
+	far.visibility_range_begin_margin = 2.0
+	far.set_meta("proxied", true)
+	bone.add_child(far)
+	_meshes.append(far)
+
+
+func _is_far() -> bool:
+	var vp := get_viewport()
+	var cam: Camera3D = vp.get_camera_3d() if vp else null
+	return cam != null and cam.global_position.distance_squared_to(global_position) > FAR_LOD * FAR_LOD
+
+
+## Representative flat colour of a material (for the far LOD).
+func _flat_color(m: Material) -> Color:
+	if m is BaseMaterial3D:
+		var b := m as BaseMaterial3D
+		if b.emission_enabled and b.emission_energy_multiplier > 0.5:
+			return b.emission.lerp(b.albedo_color, 0.3)
+		return b.albedo_color
+	return Color(0.6, 0.6, 0.6)
 
 
 func _torus(parent: Node3D, pos: Vector3, inner: float, outer: float, mat: Material) -> MeshInstance3D:

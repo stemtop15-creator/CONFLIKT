@@ -5,6 +5,12 @@ extends RefCounted
 ## Godot; formatted strings use tr()/TranslationServer.translate() in code.
 
 const RU := {
+	"Render scale": "Масштаб отрисовки",
+	"FPS limit": "Ограничение FPS",
+	"AUTO": "АВТО",
+	"UNLIMITED": "БЕЗ ОГРАНИЧЕНИЯ",
+	"DETECT BEST SETTINGS": "ПОДОБРАТЬ НАСТРОЙКИ",
+	"Game too slow? Choose LOW quality and render scale 60–70% (the picture is upscaled with FSR and stays sharp). FPS limit 60 keeps the PC cooler and quieter.": "Игра тормозит? Выбери качество НИЗКОЕ и масштаб отрисовки 60–70% (картинка увеличивается через FSR и остаётся чёткой). Ограничение 60 FPS снижает нагрев и шум ПК.",
 	"CODE": "КОД",
 	"Play with friends anywhere — different networks, different devices. Create an online room and send your friends the code.\nThe host's game runs the match and fills empty slots with bots.": "Играй с друзьями где угодно — в разных сетях и на разных устройствах. Создай онлайн-комнату и отправь друзьям код.\nМатч идёт в игре хоста, пустые места занимают боты.",
 	"ONLINE — OVER THE INTERNET": "ОНЛАЙН — ЧЕРЕЗ ИНТЕРНЕТ",

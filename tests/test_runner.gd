@@ -941,8 +941,22 @@ func _test_daily_and_look() -> void:
 	var cm := CharacterModel.new()
 	add_child(cm)
 	cm.build(0, Game.team_color(0))
-	var meshes := cm.find_children("*", "MeshInstance3D", true, false).size()
+	var meshes := 0
+	var proxies := 0
+	var fars := 0
+	var casting := 0
+	for mi in cm.find_children("*", "MeshInstance3D", true, false):
+		if mi.name.begins_with("ShadowProxy"):
+			proxies += 1
+		elif mi.name.begins_with("FarLOD"):
+			fars += 1
+		else:
+			meshes += 1
+			if mi.name == "Merged" and mi.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:
+				casting += 1
 	check("Character parts are merged into few meshes (%d)" % meshes, meshes <= 40)
+	check("Shadows use one simple caster per bone (%d), detailed parts cast none" % proxies, proxies >= 8 and casting == 0)
+	check("Far characters use a one-surface LOD per bone (%d)" % fars, fars == proxies)
 	var before_aabb := _model_height(cm)
 	cm.apply_look({"head": 6, "suit": 2, "visor": 3, "emblem": 1, "skin": 5})
 	check("Look is applied (beanie, olive suit, emblem)", int(cm.look.head) == 6 and int(cm.look.suit) == 2)

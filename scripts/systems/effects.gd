@@ -86,15 +86,17 @@ static func lightning(parent: Node, points: Array, color: Color, thickness := 0.
 				prev = p
 		im.surface_end()
 	parent.add_child(mi)
-	var light := OmniLight3D.new()
-	light.light_color = color.lightened(0.4)
-	light.light_energy = 2.0
-	light.omni_range = 4.0
-	mi.add_child(light)
-	light.global_position = points[points.size() - 1]
 	var tw := mi.create_tween()
 	tw.tween_property(m, "albedo_color:a", 0.0, 0.12)
-	tw.parallel().tween_property(light, "light_energy", 0.0, 0.12)
+	# dynamic light only on MEDIUM and up (lights are costly on weak GPUs)
+	if int(Settings.data.graphics.quality) >= 1:
+		var light := OmniLight3D.new()
+		light.light_color = color.lightened(0.4)
+		light.light_energy = 2.0
+		light.omni_range = 4.0
+		mi.add_child(light)
+		light.global_position = points[points.size() - 1]
+		tw.parallel().tween_property(light, "light_energy", 0.0, 0.12)
 	tw.tween_callback(mi.queue_free)
 
 

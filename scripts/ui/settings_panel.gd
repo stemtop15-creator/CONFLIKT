@@ -97,8 +97,17 @@ func _graphics_tab() -> Control:
 	_row(v, "Fullscreen", _check(g.fullscreen, func(on: bool) -> void: Settings.set_v("graphics", "fullscreen", on)))
 	_row(v, "Graphics quality", _option(Settings.QUALITY_NAMES, g.quality, func(i: int) -> void: Settings.set_v("graphics", "quality", i)))
 	_row(v, "Shadow quality", _option(Settings.SHADOW_NAMES, g.shadows, func(i: int) -> void: Settings.set_v("graphics", "shadows", i)))
+	_row(v, "Render scale", _option(Settings.RENDER_SCALE_NAMES, int(g.get("render_scale", 0)), func(i: int) -> void: Settings.set_v("graphics", "render_scale", i)))
+	_row(v, "FPS limit", _option(Settings.FPS_LIMIT_NAMES, int(g.get("fps_limit", 0)), func(i: int) -> void: Settings.set_v("graphics", "fps_limit", i)))
 	_row(v, "VSync", _check(g.vsync, func(on: bool) -> void: Settings.set_v("graphics", "vsync", on)))
-	v.add_child(UIKit.label("LOW: for weak PCs (lower resolution, less grass, no glow). ULTRA: global illumination and volumetric fog for strong GPUs.", 15, UIKit.MUTED))
+	var tip := UIKit.label("Game too slow? Choose LOW quality and render scale 60–70% (the picture is upscaled with FSR and stays sharp). FPS limit 60 keeps the PC cooler and quieter.", 15, UIKit.MUTED)
+	tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	tip.custom_minimum_size = Vector2(500, 0)
+	v.add_child(tip)
+	v.add_child(UIKit.button("DETECT BEST SETTINGS", func() -> void:
+		Settings.auto_detect_quality()
+		Settings.apply_all()
+		_rebuild(), Vector2(320, 46)))
 	return v.get_parent()
 
 
@@ -225,7 +234,11 @@ func is_rebinding() -> bool:
 
 func _on_reset_all() -> void:
 	Settings.reset_all()
-	# Rebuild the panel so every widget shows the default values.
+	_rebuild()
+
+
+## Rebuilds the panel so every widget shows the current values.
+func _rebuild() -> void:
 	var idx := _tabs.current_tab
 	for c in get_children():
 		c.queue_free()

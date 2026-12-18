@@ -65,11 +65,12 @@ func make_grenade(p_gravity: float, p_splash: float, fuse: float) -> void:
 	_orb.mesh = sm
 	_orb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(_orb)
-	var light := OmniLight3D.new()
-	light.light_color = color.lightened(0.3)
-	light.light_energy = 1.5
-	light.omni_range = 3.5
-	add_child(light)
+	if int(Settings.data.graphics.quality) >= 1:
+		var light := OmniLight3D.new()
+		light.light_color = color.lightened(0.3)
+		light.light_energy = 1.5
+		light.omni_range = 3.5
+		add_child(light)
 	_trail = CPUParticles3D.new()
 	_trail.amount = 24
 	_trail.lifetime = 0.35
