@@ -650,7 +650,7 @@ func show_section(s: String) -> void:
 			b.remove_theme_color_override("font_color")
 	if s != "MULTIPLAYER" or Net.is_online:
 		Net.stop_discovery()
-	if is_inside_tree() and s != current_section:
+	if is_inside_tree() and s != current_section and not _quiet_switch:
 		Audio.play("whoosh" if s != "" else "back", -8.0 if s != "" else -4.0)
 	current_section = s
 	_settings_panel = null
@@ -739,7 +739,9 @@ func _refresh_section() -> void:
 	if current_panel:
 		current_panel.queue_free()
 		current_panel = null
+	_quiet_switch = true
 	show_section(s)
+	_quiet_switch = false
 
 
 # ---------------------------------------------------------------- shared widgets
@@ -890,15 +892,19 @@ var _mp_list: VBoxContainer
 
 
 func _build_multiplayer(v: VBoxContainer) -> void:
+	_mp_status = null
+	_mp_code = null
+	_mp_notice = UIKit.label("", 17, Color(1, 0.6, 0.4), true)
+	_mp_notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	if Game.menu_notice != "":
-		v.add_child(UIKit.label(Game.menu_notice, 18, Color(1, 0.6, 0.4), true))
+		_mp_notice.text = tr(Game.menu_notice)
 		Game.menu_notice = ""
-	if not Net.available():
-		v.add_child(UIKit.label("Online play is not available in the browser version.", 18, Color(1, 0.6, 0.4), true))
-		v.add_child(UIKit.label("Download the Windows version to play with friends over LAN or IP.", 16, UIKit.MUTED))
-		return
 	if not Net.is_online:
-		v.add_child(UIKit.label("Play with friends on the same network (LAN) or over the internet by IP.\nThe host's PC runs the match and fills empty slots with bots.", 17, UIKit.MUTED))
+		var intro := UIKit.label("Play with friends anywhere — different networks, different devices. Create an online room and send your friends the code.\nThe host's game runs the match and fills empty slots with bots.", 16, UIKit.MUTED)
+		intro.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		intro.custom_minimum_size = Vector2(600, 0)
+		v.add_child(intro)
+		v.add_child(_mp_notice)
 		var nh := HBoxContainer.new()
 		v.add_child(nh)
 		var nl := UIKit.label("YOUR NAME", 18, UIKit.TEXT, true)
@@ -910,37 +916,104 @@ func _build_multiplayer(v: VBoxContainer) -> void:
 		name_edit.custom_minimum_size = Vector2(360, 44)
 		name_edit.text_changed.connect(func(t: String) -> void: Net.my_name = t if t.strip_edges() != "" else "Player")
 		nh.add_child(name_edit)
-		var host_btn := UIKit.button("HOST GAME", func() -> void:
-			if Net.host():
-				_refresh_section(), Vector2(0, 60))
+		# ---- ONLINE (internet, room code)
+		v.add_child(UIKit.label("ONLINE — OVER THE INTERNET", 20, UIKit.ACCENT, true))
+		var oh := HBoxContainer.new()
+		oh.add_theme_constant_override("separation", 12)
+		v.add_child(oh)
+		var host_btn := UIKit.button("CREATE ONLINE ROOM", func() -> void:
+			if Net.host_online():
+				_refresh_section(), Vector2(330, 62))
 		host_btn.add_theme_stylebox_override("normal", UIKit.box(Color(0.05, 0.55, 0.75, 0.98), 10, 2, UIKit.ACCENT, 18))
-		v.add_child(host_btn)
-		v.add_child(UIKit.label("— or join a friend —", 15, UIKit.MUTED))
-		var jh := HBoxContainer.new()
-		v.add_child(jh)
-		var ip_edit := LineEdit.new()
-		ip_edit.placeholder_text = "Host IP, e.g. 192.168.1.20"
-		ip_edit.text = "127.0.0.1"
-		ip_edit.custom_minimum_size = Vector2(420, 50)
-		ip_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		jh.add_child(ip_edit)
-		jh.add_child(UIKit.button("JOIN", func() -> void:
-			if Net.join(ip_edit.text):
-				_refresh_section(), Vector2(200, 50)))
-		v.add_child(UIKit.label(tr("Port %d (UDP). Over the internet the host must forward this port on the router.") % Net.DEFAULT_PORT, 14, UIKit.MUTED))
-		v.add_child(UIKit.label("GAMES IN YOUR NETWORK", 18, UIKit.TEXT, true))
-		_lan_list = VBoxContainer.new()
-		_lan_list.add_theme_constant_override("separation", 6)
-		v.add_child(_lan_list)
-		Net.start_discovery()
-		if not Net.servers_changed.is_connected(_fill_lan):
-			Net.servers_changed.connect(_fill_lan)
-		_fill_lan()
+		oh.add_child(host_btn)
+		var code_edit := LineEdit.new()
+		code_edit.placeholder_text = tr("CODE")
+		code_edit.max_length = 6
+		code_edit.custom_minimum_size = Vector2(150, 62)
+		code_edit.add_theme_font_size_override("font_size", 28)
+		code_edit.alignment = HORIZONTAL_ALIGNMENT_CENTER
+		code_edit.text_changed.connect(func(t: String) -> void:
+			var up := t.to_upper()
+			if up != t:
+				var c := code_edit.caret_column
+				code_edit.text = up
+				code_edit.caret_column = c)
+		oh.add_child(code_edit)
+		var join_code := func() -> void:
+			if Net.join_code(code_edit.text):
+				_refresh_section()
+		code_edit.text_submitted.connect(func(_t: String) -> void: join_code.call())
+		oh.add_child(UIKit.button("JOIN BY CODE", join_code, Vector2(220, 62)))
+		var rh := HBoxContainer.new()
+		v.add_child(rh)
+		var rl := UIKit.label("OPEN ROOMS", 18, UIKit.TEXT, true)
+		rl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		rh.add_child(rl)
+		rh.add_child(UIKit.button("REFRESH", func() -> void: Net.refresh_rooms(), Vector2(160, 40)))
+		_room_list = VBoxContainer.new()
+		_room_list.add_theme_constant_override("separation", 6)
+		v.add_child(_room_list)
+		if not Net.rooms_changed.is_connected(_fill_rooms):
+			Net.rooms_changed.connect(_fill_rooms)
+		Net.refresh_rooms()
+		_fill_rooms()
+		# ---- LAN (same network, Windows version)
+		if Net.available():
+			v.add_child(UIKit.label("SAME NETWORK (LAN) OR BY IP", 18, UIKit.TEXT, true))
+			var jh := HBoxContainer.new()
+			jh.add_theme_constant_override("separation", 12)
+			v.add_child(jh)
+			jh.add_child(UIKit.button("HOST LAN GAME", func() -> void:
+				if Net.host():
+					_refresh_section(), Vector2(260, 50)))
+			var ip_edit := LineEdit.new()
+			ip_edit.placeholder_text = "Host IP, e.g. 192.168.1.20"
+			ip_edit.text = "127.0.0.1"
+			ip_edit.custom_minimum_size = Vector2(180, 50)
+			ip_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			jh.add_child(ip_edit)
+			jh.add_child(UIKit.button("JOIN", func() -> void:
+				if Net.join(ip_edit.text):
+					_refresh_section(), Vector2(140, 50)))
+			_lan_list = VBoxContainer.new()
+			_lan_list.add_theme_constant_override("separation", 6)
+			v.add_child(_lan_list)
+			Net.start_discovery()
+			if not Net.servers_changed.is_connected(_fill_lan):
+				Net.servers_changed.connect(_fill_lan)
+			_fill_lan()
+		# ---- advanced: which online server to use
+		var sh := HBoxContainer.new()
+		v.add_child(sh)
+		var sl := UIKit.label("ONLINE SERVER", 13, UIKit.MUTED, true)
+		sl.custom_minimum_size = Vector2(150, 0)
+		sh.add_child(sl)
+		var srv := LineEdit.new()
+		srv.text = Net.relay_url()
+		srv.add_theme_font_size_override("font_size", 13)
+		srv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		sh.add_child(srv)
+		sh.add_child(UIKit.button("SAVE", func() -> void:
+			Net.set_relay_url("" if srv.text.strip_edges() == Net.DEFAULT_RELAY else srv.text)
+			Net.refresh_rooms(), Vector2(100, 36)))
 	else:
 		_mp_status = UIKit.label("", 17, UIKit.ACCENT, true)
 		_mp_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		v.add_child(_mp_status)
-		if Net.is_host:
+		if Net.transport == "online":
+			var ch := HBoxContainer.new()
+			ch.add_theme_constant_override("separation", 16)
+			v.add_child(ch)
+			_mp_code = UIKit.label("", 54, UIKit.GOLD, true)
+			ch.add_child(_mp_code)
+			var copy := UIKit.button("COPY CODE", func() -> void:
+				if Net.room_code != "":
+					DisplayServer.clipboard_set(Net.room_code)
+					Audio.play("pickup", -6.0), Vector2(200, 50))
+			copy.name = "CopyCode"
+			ch.add_child(copy)
+			_update_code_label()
+		elif Net.is_host:
 			_mp_status.text = tr("HOSTING — friends join with IP %s") % Net.local_ip()
 		v.add_child(UIKit.label("PLAYERS IN LOBBY", 18, UIKit.TEXT, true))
 		_mp_list = VBoxContainer.new()
@@ -969,6 +1042,56 @@ func _build_multiplayer(v: VBoxContainer) -> void:
 
 var _lan_list: VBoxContainer
 var _chat_box: VBoxContainer
+var _room_list: VBoxContainer
+var _quiet_switch := false
+var _mp_code: Label
+var _mp_notice: Label
+
+
+func _update_code_label() -> void:
+	if _mp_code == null or not is_instance_valid(_mp_code):
+		return
+	if Net.room_code == "":
+		_mp_code.text = tr("CONNECTING…")
+		_mp_code.add_theme_font_size_override("font_size", 30)
+		if _mp_status and is_instance_valid(_mp_status) and _mp_status.text == "":
+			_mp_status.text = tr("Connecting to the online server… (the first time it can take up to a minute)")
+	else:
+		_mp_code.text = Net.room_code if Net.is_host else tr("ROOM %s") % Net.room_code
+		_mp_code.add_theme_font_size_override("font_size", 54 if Net.is_host else 34)
+		if Net.is_host and _mp_status and is_instance_valid(_mp_status):
+			_mp_status.text = tr("ROOM CODE — send it to your friends. They choose JOIN BY CODE.")
+
+
+func _fill_rooms() -> void:
+	if _room_list == null or not is_instance_valid(_room_list):
+		return
+	for c in _room_list.get_children():
+		c.queue_free()
+	if Net.rooms_error == "…":
+		_room_list.add_child(UIKit.label("Contacting the online server… (it may take up to a minute to wake up)", 15, UIKit.MUTED))
+		return
+	if Net.rooms_error != "":
+		_room_list.add_child(UIKit.label(Net.rooms_error, 15, Color(1, 0.6, 0.4)))
+		return
+	var shown := 0
+	for r in Net.rooms:
+		if String(r.get("state", "lobby")) != "lobby":
+			continue
+		shown += 1
+		var h := HBoxContainer.new()
+		_room_list.add_child(h)
+		var l := UIKit.label("%s   •   %s   •   %s   •   %d/%d   [%s]" % [String(r.get("name", "?")), String(r.get("mode", "")), String(r.get("map", "")),
+			int(r.get("players", 1)), int(r.get("max", 10)), String(r.get("code", ""))], 16, UIKit.TEXT, true)
+		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		l.clip_text = true
+		h.add_child(l)
+		var code := String(r.get("code", ""))
+		h.add_child(UIKit.button("JOIN", func() -> void:
+			if Net.join_code(code):
+				_refresh_section(), Vector2(140, 44)))
+	if shown == 0:
+		_room_list.add_child(UIKit.label("No open rooms right now. Create one!", 15, UIKit.MUTED))
 
 
 func _fill_lan() -> void:
@@ -1063,11 +1186,20 @@ func _on_lobby_changed() -> void:
 			_refresh_section()
 		else:
 			_fill_lobby()
+			_update_code_label()
 
 
 func _on_net_status(text: String) -> void:
+	if not Net.is_online:
+		if _mp_notice and is_instance_valid(_mp_notice) and _mp_notice.is_inside_tree() and not _mp_notice.is_queued_for_deletion():
+			_mp_notice.text = tr(text)
+		elif current_section == "MULTIPLAYER" and is_inside_tree():
+			Game.menu_notice = text
+			_refresh_section.call_deferred()
+		return
 	if _mp_status and is_instance_valid(_mp_status):
-		_mp_status.text = text
+		_mp_status.text = tr(text)
+		_update_code_label()
 	elif current_section == "MULTIPLAYER" and is_inside_tree():
 		Game.menu_notice = text
 		_refresh_section()

@@ -1,0 +1,12 @@
+# Render Blueprint: deploys the CONFLICT online relay server (free plan).
+# Render dashboard -> New -> Blueprint -> pick this repository -> Apply.
+services:
+  - type: web
+    name: conflict-relay
+    runtime: node
+    rootDir: relay
+    plan: free
+    region: frankfurt
+    buildCommand: npm install
+    startCommand: node server.js
+    healthCheckPath: /

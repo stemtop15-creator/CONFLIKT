@@ -89,6 +89,7 @@ func _defaults() -> Dictionary:
 		"gameplay": {"camera": 1, "difficulty": 1, "team_size": 5, "show_names": true, "language": "en",
 			"colorblind": false, "show_fps": false, "ui_scale": 1.0, "pad_sensitivity": 1.0, "vibration": true, "killcam": true},
 		"rules": {"time": 0, "target": 0, "weapons": 0, "pickups": true, "respawn": 1, "time_of_day": 0, "weather": 0},
+		"online": {"relay": ""},
 		"last": {"mode": 0, "map": 0, "team": 0, "character": 0, "trim": 0, "head": -1, "suit": 0, "visor": 0, "emblem": 0, "skin": 0, "wskin": "standard"},
 	}
 

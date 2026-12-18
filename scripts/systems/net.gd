@@ -1,5 +1,6 @@
 extends Node
-## Net (autoload "Net") — LAN / direct-IP multiplayer using ENet.
+## Net (autoload "Net") — multiplayer: ONLINE by room code through the relay
+## server (any network, also in the browser) and LAN / direct-IP using ENet.
 ## The HOST runs the whole simulation (bots, physics, scoring). CLIENTS send
 ## their input and receive snapshots 20 times per second (see match.gd).
 ## Lobby: players connect, pick a team, the host starts the match for everyone.
@@ -10,6 +11,21 @@ signal session_ended(reason: String)
 
 const DEFAULT_PORT := 7777
 const MAX_CLIENTS := 9
+## Online relay (relay/server.js, deployed on Render). Can be changed in the menu.
+const DEFAULT_RELAY := "wss://conflict-relay.onrender.com"
+## Players with a different value cannot join each other's online rooms.
+const NET_VERSION := "conflict-net-1"
+const CONNECT_TIMEOUT := 75.0   # a sleeping free server may need ~1 minute to wake up
+
+signal rooms_changed
+## "lan" (ENet) or "online" (relay, room code)
+var transport := "lan"
+var room_code := ""
+var rooms: Array = []              # public online rooms from the relay
+var rooms_error := ""
+var _connect_time := 0.0
+var _room_update := 0.0
+var _rooms_req: HTTPRequest
 
 var is_online := false
 var is_host := false
@@ -50,6 +66,123 @@ func my_info() -> Dictionary:
 	return {"name": my_name.substr(0, 16), "team": Game.player_team, "character": Game.character, "trim": Game.trim, "look": Game.look, "wskin": Game.active_skin_id()}
 
 
+# ---------------------------------------------------------------- online (relay, room code)
+func relay_url() -> String:
+	var u := String(Settings.data.get("online", {}).get("relay", "")).strip_edges()
+	return u if u != "" else DEFAULT_RELAY
+
+
+func set_relay_url(u: String) -> void:
+	if not Settings.data.has("online"):
+		Settings.data["online"] = {}
+	Settings.data.online["relay"] = u.strip_edges()
+	Settings.save_settings()
+
+
+static func online_available() -> bool:
+	return ClassDB.class_exists("WebSocketPeer")
+
+
+## Creates an online room; friends join with the code shown in the lobby.
+func host_online() -> bool:
+	return _start_relay({"op": "host", "name": my_name.substr(0, 16), "ver": NET_VERSION, "info": _room_info()}, true)
+
+
+## Joins a friend's online room by its 5-letter code.
+func join_code(code: String) -> bool:
+	code = code.strip_edges().to_upper().replace(" ", "")
+	if code.length() < 4:
+		status_changed.emit("Enter the room code your friend sees (5 letters).")
+		return false
+	return _start_relay({"op": "join", "code": code, "ver": NET_VERSION}, false)
+
+
+func _start_relay(first: Dictionary, as_host: bool) -> bool:
+	leave()
+	if not online_available():
+		status_changed.emit("Online play is not available on this device.")
+		return false
+	var peer := RelayPeer.new()
+	peer.relay_event.connect(_on_relay_event)
+	var err := peer.start(relay_url(), first)
+	if err != OK:
+		status_changed.emit("Cannot reach the online server (error %d)." % err)
+		return false
+	multiplayer.multiplayer_peer = peer
+	is_online = true
+	is_host = as_host
+	transport = "online"
+	room_code = ""
+	players = {1: my_info()} if as_host else {}
+	_connect_time = 0.0
+	status_changed.emit("Connecting to the online server… (the first time it can take up to a minute)")
+	lobby_changed.emit()
+	return true
+
+
+func is_connecting() -> bool:
+	var p := multiplayer.multiplayer_peer
+	return is_online and p != null and p.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTING
+
+
+func _on_relay_event(op: String, data: Dictionary) -> void:
+	match op:
+		"hosted":
+			room_code = String(data.code)
+			status_changed.emit(tr("ROOM CODE: %s — tell it to your friends") % room_code)
+			lobby_changed.emit()
+		"joined":
+			room_code = String(data.code)
+		"error":
+			var msg := tr(String(data.get("msg", "Online error.")))
+			leave()
+			status_changed.emit(msg)
+			session_ended.emit(msg)
+		"closed":
+			if is_online and transport == "online":
+				var was_connected := room_code != ""
+				leave()
+				var msg := "Connection to the online server was lost." if was_connected else "Cannot reach the online server. Check your internet and try again."
+				status_changed.emit(msg)
+				session_ended.emit(msg)
+
+
+func _room_info() -> Dictionary:
+	var cs := get_tree().current_scene if is_inside_tree() else null
+	var in_match: bool = cs != null and cs.scene_file_path == Game.GAME_SCENE
+	return {"mode": Game.get_mode().name, "map": Game.get_map().name, "state": "playing" if in_match else "lobby",
+		"players": players.size()}
+
+
+## Downloads the list of public online rooms (also wakes the server up).
+func refresh_rooms() -> void:
+	if _rooms_req == null:
+		_rooms_req = HTTPRequest.new()
+		_rooms_req.timeout = CONNECT_TIMEOUT
+		add_child(_rooms_req)
+		_rooms_req.request_completed.connect(_on_rooms)
+	_rooms_req.cancel_request()
+	var url := relay_url().replace("wss://", "https://").replace("ws://", "http://").trim_suffix("/") + "/rooms"
+	rooms_error = "…"
+	if _rooms_req.request(url) != OK:
+		rooms_error = "Cannot reach the online server."
+		rooms_changed.emit()
+
+
+func _on_rooms(result: int, code: int, _h: PackedStringArray, body: PackedByteArray) -> void:
+	rooms.clear()
+	if result != HTTPRequest.RESULT_SUCCESS or code != 200:
+		rooms_error = "Online server is not reachable right now."
+	else:
+		var d = JSON.parse_string(body.get_string_from_utf8())
+		rooms_error = ""
+		if typeof(d) == TYPE_DICTIONARY:
+			for r in d.get("rooms", []):
+				if String(r.get("ver", "")) in ["", NET_VERSION]:
+					rooms.append(r)
+	rooms_changed.emit()
+
+
 # ---------------------------------------------------------------- host / join / leave
 ## ENet is not compiled into web builds, so the peer is created by name.
 static func available() -> bool:
@@ -73,6 +206,8 @@ func host(port := DEFAULT_PORT) -> bool:
 	multiplayer.multiplayer_peer = peer
 	is_online = true
 	is_host = true
+	transport = "lan"
+	room_code = ""
 	players = {1: my_info()}
 	status_changed.emit("Hosting on port %d. Your IP: %s" % [port, local_ip()])
 	lobby_changed.emit()
@@ -92,6 +227,8 @@ func join(ip: String, port := DEFAULT_PORT) -> bool:
 	multiplayer.multiplayer_peer = peer
 	is_online = true
 	is_host = false
+	transport = "lan"
+	room_code = ""
 	players = {}
 	status_changed.emit("Connecting to %s:%d…" % [ip, port])
 	return true
@@ -103,6 +240,8 @@ func leave() -> void:
 	multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
 	is_online = false
 	is_host = false
+	room_code = ""
+	transport = "lan"
 	players = {}
 	chat_log.clear()
 	lobby_changed.emit()
@@ -126,11 +265,15 @@ func _on_connected() -> void:
 
 
 func _on_connection_failed() -> void:
+	if transport == "online":
+		return   # reported by _on_relay_event
 	leave()
 	status_changed.emit("Connection failed. Check the IP address and that the host is running.")
 
 
 func _on_server_disconnected() -> void:
+	if transport == "online" and not is_online:
+		return
 	leave()
 	session_ended.emit("The host closed the game.")
 
@@ -229,7 +372,21 @@ func _to_lobby() -> void:
 
 # ---------------------------------------------------------------- LAN discovery
 func _process(delta: float) -> void:
-	if is_online and is_host and available():
+	if is_online and transport == "online":
+		var p := multiplayer.multiplayer_peer
+		if p is RelayPeer:
+			if p.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTING:
+				_connect_time += delta
+				if _connect_time > CONNECT_TIMEOUT:
+					leave()
+					status_changed.emit("The online server did not answer. Try again in a minute.")
+					session_ended.emit("The online server did not answer.")
+			elif is_host:
+				_room_update -= delta
+				if _room_update <= 0.0:
+					_room_update = 2.0
+					(p as RelayPeer).send_control({"op": "update", "name": my_name.substr(0, 16), "info": _room_info()})
+	if is_online and is_host and available() and transport == "lan":
 		_beacon_timer -= delta
 		if _beacon_timer <= 0.0:
 			_beacon_timer = 1.0

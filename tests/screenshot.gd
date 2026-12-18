@@ -28,6 +28,8 @@ func _ready() -> void:
 		await _shot_v6()
 	if what == "v7":
 		await _shot_v7()
+	if what == "mp":
+		await _shot_mp()
 	if what.begins_with("map") and what != "maps":
 		await _shot_map(int(what.substr(3)))
 	get_tree().quit()
@@ -302,5 +304,24 @@ func _shot_v7() -> void:
 	menu.show_section("REWARDS")
 	await _wait(150)
 	await _save("v7_rewards")
+	menu.queue_free()
+	Settings.data.gameplay.language = "en"
+
+
+func _shot_mp() -> void:
+	Settings.data.gameplay.language = "ru"
+	Settings.data["online"] = {"relay": "ws://127.0.0.1:8090"}
+	Settings.apply_ui()
+	var menu: Node = load(Game.MENU_SCENE).instantiate()
+	add_child(menu)
+	await _wait(10)
+	menu.show_section("MULTIPLAYER")
+	await _wait(150)
+	await _save("mp_menu")
+	Net.host_online()
+	menu._refresh_section()
+	await _wait(150)
+	await _save("mp_room")
+	Net.leave()
 	menu.queue_free()
 	Settings.data.gameplay.language = "en"

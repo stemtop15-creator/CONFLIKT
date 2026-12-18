@@ -1,3 +1,4 @@
 .godot/
 build/
 *.tmp
+relay/node_modules/

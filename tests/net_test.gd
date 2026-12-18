@@ -27,7 +27,34 @@ func _ready() -> void:
 	Net.my_name = role.to_upper()
 	Net.status_changed.connect(func(msg: String) -> void: print("[", role, "] ", msg))
 	Settings.data.rules = Settings._defaults().rules
-	if role == "host":
+	var relay := OS.get_environment("NET_TRANSPORT") == "relay"
+	if relay:
+		Settings.data["online"] = {"relay": OS.get_environment("RELAY_URL") if OS.get_environment("RELAY_URL") != "" else "ws://127.0.0.1:8090"}
+		res["transport"] = "relay"
+		if role == "host":
+			Net.host_online()
+			while Net.room_code == "" and Net.is_online:
+				await get_tree().create_timer(0.1).timeout
+			res["room_code"] = Net.room_code
+			var f := FileAccess.open("/tmp/net_code.txt", FileAccess.WRITE)
+			f.store_string(Net.room_code)
+			f.close()
+		else:
+			var waited := 0.0
+			while not FileAccess.file_exists("/tmp/net_code.txt") and waited < 20.0:
+				await get_tree().create_timer(0.2).timeout
+				waited += 0.2
+			var code := FileAccess.get_file_as_string("/tmp/net_code.txt").strip_edges()
+			res["room_code"] = code
+			# a wrong code must be refused cleanly first
+			Net.join_code("ZZZZZ")
+			var w2 := 0.0
+			while Net.is_online and w2 < 10.0:
+				await get_tree().create_timer(0.1).timeout
+				w2 += 0.1
+			res["bad_code_refused"] = not Net.is_online
+			Net.join_code(code.to_lower())
+	elif role == "host":
 		Net.host(7777)
 	else:
 		# Find the host through LAN discovery first.
