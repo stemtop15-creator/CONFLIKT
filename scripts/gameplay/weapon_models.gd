@@ -7,7 +7,54 @@ extends RefCounted
 
 
 
+static var _templates: Dictionary = {}
+
+
+## Building a detailed weapon takes several milliseconds, and bots switch
+## weapons all the time. Each weapon/colour/skin is built once as a template;
+## every request returns a cheap copy that shares the geometry and gets its own
+## animated materials (glow, heat, coils) so weapons never flicker together.
 static func build(i: int, color: Color, skin := "standard") -> Node3D:
+	var key := "%d_%s_%s" % [i, color.to_html(), skin]
+	if not _templates.has(key):
+		_templates[key] = _build_new(i, color, skin)
+	var tpl: Node3D = _templates[key]
+	var copy: Node3D = tpl.duplicate()
+	var tfx: WeaponFX = tpl.get_node("FX")
+	var mats: Dictionary = tfx._mats.duplicate()
+	var swap := {}
+	for k in ["glow", "heat"]:
+		if mats.has(k):
+			var nm: Material = (mats[k] as Material).duplicate()
+			swap[mats[k]] = nm
+			mats[k] = nm
+	for mi in copy.find_children("*", "MeshInstance3D", true, false):
+		var m3 := mi as MeshInstance3D
+		if m3.material_override:
+			if swap.has(m3.material_override):
+				m3.material_override = swap[m3.material_override]
+			elif m3.name.begins_with("Coil") or m3.name.begins_with("Led") or m3.name.begins_with("Prong") or m3.name in ["Orb", "Plasma"]:
+				m3.material_override = m3.material_override.duplicate()
+		if m3.mesh:
+			for si in m3.mesh.get_surface_count():
+				var sm := m3.mesh.surface_get_material(si)
+				if swap.has(sm):
+					m3.set_surface_override_material(si, swap[sm])
+	(copy.get_node("FX") as WeaponFX).setup(String(Weapons.def(i).id), mats, color)
+	return copy
+
+
+## Builds the templates in advance (loading screen), so no weapon is built mid-game.
+static func prebuild(colors: Array, skins: Array) -> void:
+	for c in colors:
+		for sk in skins:
+			for i in Weapons.DEFS.size():
+				var key := "%d_%s_%s" % [i, (c as Color).to_html(), sk]
+				if not _templates.has(key):
+					_templates[key] = _build_new(i, c, sk)
+
+
+static func _build_new(i: int, color: Color, skin := "standard") -> Node3D:
 	var root := Node3D.new()
 	root.name = "Weapon"
 	var fx := WeaponFX.new()

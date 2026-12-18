@@ -30,6 +30,7 @@ var _muffle_fx: AudioEffectLowPassFilter
 var _muffled := false
 var _heart_on := false
 var log_3d: Array[String] = []       # 3D sounds played, newest last (tests)
+var _preload: Dictionary = {}       # path -> id, loading on worker threads
 ## Shots heard from further than this many metres also get a distant echo tail.
 const FAR_DIST := 22.0
 
@@ -85,6 +86,47 @@ func _ready() -> void:
 	_heart.finished.connect(func() -> void:
 		if _heart_on:
 			_heart.play())
+	preload_all.call_deferred()   # after Settings is ready (autoload order)
+
+
+## Loads every sound effect in the background at start-up, so the first shot,
+## step or explosion never has to read a file from disk mid-game (stutter).
+func preload_all() -> void:
+	var lang := "ru" if String(Settings.data.gameplay.get("language", "en")) == "ru" else "en"
+	for dir in ["res://assets/audio", "res://assets/audio/voice/" + lang]:
+		for f in DirAccess.get_files_at(dir):
+			f = f.trim_suffix(".remap").trim_suffix(".import")
+			if not f.ends_with(".wav"):
+				continue
+			var path: String = dir.path_join(f)
+			var id: String = f.get_basename()
+			if dir.contains("/voice/"):
+				id = "voice_%s_%s" % [lang, id]
+			if _cache.has(id) or _preload.values().has(id):
+				continue
+			if ResourceLoader.load_threaded_request(path, "AudioStream") == OK:
+				_preload[path] = id
+	set_process(not _preload.is_empty())
+
+
+func _process(_delta: float) -> void:
+	for path in _preload.keys():
+		var st := ResourceLoader.load_threaded_get_status(path)
+		if st == ResourceLoader.THREAD_LOAD_LOADED:
+			var res = ResourceLoader.load_threaded_get(path)
+			var id: String = _preload[path]
+			if res is AudioStream and not _cache.has(id):
+				res.resource_name = id
+				_cache[id] = res
+			_preload.erase(path)
+		elif st != ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+			_preload.erase(path)
+	if _preload.is_empty():
+		set_process(false)
+
+
+func preload_done() -> bool:
+	return _preload.is_empty()
 
 
 func _ensure_bus(bus_name: String) -> void:
@@ -115,7 +157,7 @@ func pick(id: String) -> String:
 	if not _variants.has(id):
 		var list: Array[String] = []
 		var i := 1
-		while i < 12 and _load_override("%s_%d" % [id, i]) != null:
+		while i < 12 and _has_sound("%s_%d" % [id, i]):
 			list.append("%s_%d" % [id, i])
 			i += 1
 		if list.is_empty():
@@ -123,6 +165,16 @@ func pick(id: String) -> String:
 		_variants[id] = list
 	var l: Array = _variants[id]
 	return l[randi() % l.size()]
+
+
+## True if a recorded file exists for `id` (without loading it).
+func _has_sound(id: String) -> bool:
+	if _cache.has(id) or _preload.values().has(id):
+		return true
+	for ext in ["ogg", "wav", "mp3"]:
+		if ResourceLoader.exists("res://assets/audio/%s.%s" % [id, ext]):
+			return true
+	return false
 
 
 func _too_soon(id: String, gap_ms: int) -> bool:

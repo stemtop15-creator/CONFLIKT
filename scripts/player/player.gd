@@ -431,6 +431,7 @@ func _physics_process(delta: float) -> void:
 
 
 func _process(delta: float) -> void:
+	update_visual()
 	if pivot == null:
 		return
 	_gamepad_look(delta)
@@ -459,12 +460,14 @@ func _process(delta: float) -> void:
 	_land_dip = move_toward(_land_dip, 0.0, delta * 0.9)
 	var hspeed := Vector2(velocity.x, velocity.z).length()
 	var head_bob := sin(_bob * 2.0) * 0.022 * minf(hspeed, 7.0) / 7.0 if cam_mode == 0 and is_on_floor() else 0.0
-	var target := global_position + Vector3(0, (_eye if cam_mode == 0 else TPS_HEIGHT - (EYE_HEIGHT - _eye)) - _land_dip + head_bob, 0)
-	if not _pivot_ready:
+	var base := visual_position() if model.top_level else global_position
+	var target := base + Vector3(0, (_eye if cam_mode == 0 else TPS_HEIGHT - (EYE_HEIGHT - _eye)) - _land_dip + head_bob, 0)
+	if not _pivot_ready or (cam_mode == 0 and model.top_level):
+		# first person: follow the interpolated body exactly (smooth and no lag)
 		pivot.global_position = target
 		_pivot_ready = true
 	else:
-		var k := 1.0 - exp(-(30.0 if cam_mode == 0 else 18.0) * delta)
+		var k := 1.0 - exp(-(30.0 if cam_mode == 0 else 22.0) * delta)
 		pivot.global_position = pivot.global_position.lerp(target, k)
 	# Camera shake: trauma² scaled smooth noise
 	trauma = maxf(0.0, trauma - delta * 1.6)

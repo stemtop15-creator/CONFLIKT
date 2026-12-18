@@ -51,8 +51,9 @@ func change_scene(path: String) -> void:
 	var err := get_tree().change_scene_to_file(path)
 	if err != OK:
 		push_error("Scenes: failed to load " + path)
-	await get_tree().process_frame
-	await get_tree().process_frame
+	# keep the screen black for a few frames: the new scene warms up its shaders
+	for i in 6:
+		await get_tree().process_frame
 	_label.visible = false
 	t = create_tween()
 	t.tween_property(_rect, "modulate:a", 0.0, 0.45)

@@ -102,6 +102,12 @@ func setup_actor(p_match: Node, p_team: int, p_color: Color, p_variant: int, p_n
 	model = CharacterModel.new()
 	add_child(model)
 	model.build(variant, team_color)
+	# The body moves 60 times a second (physics); on 120-144 Hz screens the model
+	# is drawn between the last two physics positions so movement looks smooth.
+	if not Settings.is_headless():
+		model.top_level = true
+		if is_inside_tree():
+			model.global_position = global_position
 	_build_shield()
 	ammo.clear()
 	for w in Weapons.DEFS:
@@ -553,6 +559,34 @@ func on_tagged(by: Actor) -> void:
 		name_label.visible = false
 	collision_layer = 0
 	collision_mask = 1
+
+
+var _vis_prev := Vector3.INF
+var _vis_curr := Vector3.INF
+var _vis_frame := -1
+
+
+## Interpolated position for everything drawn (model, camera). Call each frame.
+func visual_position() -> Vector3:
+	var pf := Engine.get_physics_frames()
+	if pf != _vis_frame:
+		_vis_frame = pf
+		_vis_prev = _vis_curr
+		_vis_curr = global_position
+	if _vis_prev == Vector3.INF or _vis_prev.distance_squared_to(_vis_curr) > 9.0 or _vis_curr.distance_squared_to(global_position) > 0.0001:
+		_vis_prev = global_position
+		_vis_curr = global_position
+		return global_position
+	return _vis_prev.lerp(_vis_curr, clampf(Engine.get_physics_interpolation_fraction(), 0.0, 1.0))
+
+
+func _process(_delta: float) -> void:
+	update_visual()
+
+
+func update_visual() -> void:
+	if model and model.top_level and is_inside_tree():
+		model.global_position = visual_position()
 
 
 func respawn() -> void:

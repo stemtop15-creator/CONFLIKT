@@ -544,7 +544,7 @@ func _process(delta: float) -> void:
 	_hp_bar.value = p.hp
 	_fps.visible = Settings.data.gameplay.show_fps
 	if _fps.visible:
-		_fps.text = "%d FPS" % Engine.get_frames_per_second()
+		_fps.text = "%d FPS  •  %.1f ms  •  %d draws" % [Engine.get_frames_per_second(), 1000.0 / maxf(1.0, Engine.get_frames_per_second()), int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))]
 	var buffs: Array = []
 	if p.speed_boost > 0.0:
 		buffs.append(tr("SPEED %ds") % int(ceil(p.speed_boost)))

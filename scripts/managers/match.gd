@@ -105,6 +105,7 @@ func _ready() -> void:
 		net.setup(self)
 		return
 	_spawn_actors()
+	_prebuild_weapons()
 	mode.on_match_start()
 	_spawn_pickups()
 	if net:
@@ -112,6 +113,58 @@ func _ready() -> void:
 		net.register_actors()
 	_finish_setup()
 	state = "waiting" if net else "countdown"
+	_warmup.call_deferred()
+
+
+## Every weapon model of both teams is built during loading (see WeaponModels).
+func _prebuild_weapons() -> void:
+	var t := Time.get_ticks_msec()
+	var seen := {}
+	for a in actors:
+		var key := "%s|%s" % [a.model.team_color.to_html(), a.model.weapon_skin]
+		if not seen.has(key):
+			seen[key] = true
+			WeaponModels.prebuild([a.model.team_color], [a.model.weapon_skin])
+	print("Weapons prebuilt for %d colour/skin sets in %d ms" % [seen.size(), Time.get_ticks_msec() - t])
+
+
+## GPU warm-up: while the loading screen is still black, every effect and every
+## weapon model is drawn once right in front of the camera so the graphics
+## driver compiles their shaders now, not in the middle of the first fight.
+func _warmup() -> void:
+	if Settings.is_headless():
+		return
+	await get_tree().process_frame
+	var cam := get_viewport().get_camera_3d()
+	if cam == null:
+		return
+	var fwd := -cam.global_transform.basis.z
+	var at := cam.global_position + fwd * 3.0
+	var col := Color(0.4, 0.75, 1.0)
+	var holder := Node3D.new()
+	add_child(holder)
+	Effects.flash(holder, at, col)
+	Effects.burst(holder, at, col, 6, 2.0)
+	Effects.beam(holder, at - fwd, at + fwd, col)
+	Effects.impact_mark(holder, at, -fwd, col)
+	Effects.lightning(holder, [at, at + cam.global_transform.basis.x], col, 0.3)
+	Effects.ring(holder, at, col, 0.5, 0.3)
+	Effects.miss_pulse(holder, at, fwd, col)
+	Effects.debris(holder, at, col, Vector3.ZERO, 3)
+	for grenade in [false, true]:
+		var pr := Projectile.new()
+		pr.visual_only = true
+		holder.add_child(pr)
+		pr.setup(player, at, fwd, 0.5, 1.0, 0.0, col)
+		if grenade:
+			pr.make_grenade(0.0, 1.0, 5.0)
+	for i in Weapons.DEFS.size():
+		var w := Weapons.build_mesh(i, Game.team_color(player.team) if player else col, Game.active_skin_id())
+		holder.add_child(w)
+		w.global_position = at + cam.global_transform.basis.x * (i - 2) * 0.4
+	for k in 4:
+		await get_tree().process_frame
+	holder.queue_free()
 
 
 func is_client() -> bool:

@@ -60,7 +60,7 @@ func _ready() -> void:
 		print("CENSUS lights=%d with_shadow=%d" % [lights, shadow_lights])
 		get_tree().quit()
 		return
-	if args.size() > 3:
+	if args.size() > 3 and args[3] == "phases":
 		for phase in ["base", "no_models", "no_hud", "no_bots", "no_map_proc"]:
 			match phase:
 				"no_models":
@@ -100,7 +100,10 @@ func _ready() -> void:
 	while Time.get_ticks_usec() - t0 < secs * 1e6:
 		await get_tree().process_frame
 		var now := Time.get_ticks_usec()
-		worst = maxf(worst, (now - last) / 1000.0)
+		var fms := (now - last) / 1000.0
+		worst = maxf(worst, fms)
+		if fms > 8.0 and args.size() > 3 and args[3] == "spikes":
+			print("SPIKE %.1f ms at t=%.2f s" % [fms, (now - t0) / 1e6])
 		last = now
 		frames += 1
 		proc += Performance.get_monitor(Performance.TIME_PROCESS)

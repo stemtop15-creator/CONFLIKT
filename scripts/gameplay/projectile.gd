@@ -29,15 +29,7 @@ func setup(p_shooter: Node, from: Vector3, dir: Vector3, speed: float, max_range
 	if p_shooter and p_shooter is CollisionObject3D:
 		_exclude.append(p_shooter.get_rid())
 	var mi := MeshInstance3D.new()
-	var bm := BoxMesh.new()
-	bm.size = Vector3(0.07, 0.07, 0.55)
-	var m := StandardMaterial3D.new()
-	m.albedo_color = Color.BLACK
-	m.emission_enabled = true
-	m.emission = color.lightened(0.45)
-	m.emission_energy_multiplier = 6.0
-	bm.material = m
-	mi.mesh = bm
+	mi.mesh = _cached("bolt", color)
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mi)
 	global_position = from
@@ -53,16 +45,7 @@ func make_grenade(p_gravity: float, p_splash: float, fuse: float) -> void:
 	for c in get_children():
 		c.queue_free()
 	_orb = MeshInstance3D.new()
-	var sm := SphereMesh.new()
-	sm.radius = 0.13
-	sm.height = 0.26
-	var m := StandardMaterial3D.new()
-	m.albedo_color = color
-	m.emission_enabled = true
-	m.emission = color.lightened(0.4)
-	m.emission_energy_multiplier = 5.0
-	sm.material = m
-	_orb.mesh = sm
+	_orb.mesh = _cached("orb", color)
 	_orb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(_orb)
 	if int(Settings.data.graphics.quality) >= 1:
@@ -82,15 +65,53 @@ func make_grenade(p_gravity: float, p_splash: float, fuse: float) -> void:
 	_trail.gravity = Vector3.ZERO
 	_trail.scale_amount_min = 0.5
 	_trail.scale_amount_max = 1.0
-	var pm := SphereMesh.new()
-	pm.radius = 0.05
-	pm.height = 0.1
-	var pmat := StandardMaterial3D.new()
-	pmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	pmat.albedo_color = color.lightened(0.5)
-	pm.material = pmat
-	_trail.mesh = pm
+	_trail.mesh = _cached("spark", color)
 	add_child(_trail)
+
+
+static var _mesh_cache: Dictionary = {}
+
+
+## Meshes and materials are shared by all projectiles of a colour (creating
+## them for every shot cost time and caused small hitches).
+static func _cached(kind: String, c: Color) -> Mesh:
+	var key := kind + c.to_html()
+	if _mesh_cache.has(key):
+		return _mesh_cache[key]
+	var m := StandardMaterial3D.new()
+	var mesh: PrimitiveMesh
+	match kind:
+		"bolt":
+			var bm := BoxMesh.new()
+			bm.size = Vector3(0.07, 0.07, 0.55)
+			m.albedo_color = Color.BLACK
+			m.emission_enabled = true
+			m.emission = c.lightened(0.45)
+			m.emission_energy_multiplier = 6.0
+			mesh = bm
+		"orb":
+			var sm := SphereMesh.new()
+			sm.radius = 0.13
+			sm.height = 0.26
+			sm.radial_segments = 16
+			sm.rings = 8
+			m.albedo_color = c
+			m.emission_enabled = true
+			m.emission = c.lightened(0.4)
+			m.emission_energy_multiplier = 5.0
+			mesh = sm
+		_:
+			var pm := SphereMesh.new()
+			pm.radius = 0.05
+			pm.height = 0.1
+			pm.radial_segments = 6
+			pm.rings = 3
+			m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			m.albedo_color = c.lightened(0.5)
+			mesh = pm
+	mesh.material = m
+	_mesh_cache[key] = mesh
+	return mesh
 
 
 func _physics_process(delta: float) -> void:
