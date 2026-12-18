@@ -28,6 +28,8 @@ func _ready() -> void:
 		await _shot_v6()
 	if what == "v7":
 		await _shot_v7()
+	if what == "menu2":
+		await _shot_menu2()
 	if what == "mp":
 		await _shot_mp()
 	if what.begins_with("map") and what != "maps":
@@ -323,5 +325,22 @@ func _shot_mp() -> void:
 	await _wait(150)
 	await _save("mp_room")
 	Net.leave()
+	menu.queue_free()
+	Settings.data.gameplay.language = "en"
+
+
+func _shot_menu2() -> void:
+	Settings.data.gameplay.language = "ru"
+	Settings.apply_ui()
+	var menu: Node = load(Game.MENU_SCENE).instantiate()
+	add_child(menu)
+	await _wait(60)
+	await _save("menu_home")
+	menu.show_section("CHARACTER")
+	await _wait(90)
+	await _save("menu_character")
+	menu.show_section("PLAY")
+	await _wait(90)
+	await _save("menu_play")
 	menu.queue_free()
 	Settings.data.gameplay.language = "en"

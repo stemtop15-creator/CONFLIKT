@@ -308,11 +308,11 @@ func blob(pos: Vector3, scale_v: Vector3, m: Material, segments := 7, rot_y := 0
 	add_mesh(sm, Transform3D(b, pos), m)
 
 
-func torus(pos: Vector3, inner: float, outer: float, m: Material, rot_x := 0.0) -> void:
+func torus(pos: Vector3, inner: float, outer: float, m: Material, rot_x := 0.0, rings := 12) -> void:
 	var tm := TorusMesh.new()
 	tm.inner_radius = inner
 	tm.outer_radius = outer
-	tm.rings = 12
+	tm.rings = rings
 	tm.ring_segments = 6
 	add_mesh(tm, _xf(pos, 0.0, rot_x), m)
 

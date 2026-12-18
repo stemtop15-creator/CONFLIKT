@@ -31,6 +31,35 @@ var _glitch: Array = []
 var _ticker_label: Label
 var _ticker_x := 0.0
 var _last_emote := ["", ""]
+var _cam_attr: CameraAttributesPractical
+var _backdrop: MapBase
+var _glass_mat: ShaderMaterial
+
+## Frosted glass for menu panels: the panel's own background is replaced by a
+## blurred copy of the 3D scene behind it, tinted with the panel colour.
+const GLASS_SHADER := """
+shader_type canvas_item;
+uniform sampler2D screen_tex : hint_screen_texture, filter_linear_mipmap;
+uniform float blur = 3.2;
+uniform float tint_mix = 0.62;
+void fragment() {
+	vec3 bg = textureLod(screen_tex, SCREEN_UV, blur).rgb;
+	bg += textureLod(screen_tex, SCREEN_UV + vec2(0.004, 0.0), blur + 0.6).rgb;
+	bg += textureLod(screen_tex, SCREEN_UV - vec2(0.0, 0.006), blur + 0.6).rgb;
+	bg /= 3.0;
+	COLOR = vec4(mix(bg * 0.9, COLOR.rgb, tint_mix), COLOR.a);
+}
+"""
+const VIGNETTE_SHADER := """
+shader_type canvas_item;
+uniform float strength = 0.6;
+void fragment() {
+	vec2 c = UV - 0.5;
+	float v = smoothstep(0.32, 0.86, length(c * vec2(1.0, 0.8)));
+	float bottom = smoothstep(0.7, 1.0, UV.y) * 0.35;
+	COLOR = vec4(0.0, 0.005, 0.02, clamp(v * strength + bottom, 0.0, 0.85));
+}
+"""
 ## Camera framing per menu section: [position, look-at]. The UI panel covers
 ## the right half of the screen, so the subject is kept left of centre.
 const CAM_SHOTS := {
@@ -74,11 +103,23 @@ func _build_world() -> void:
 	var backdrop := BACKDROP.new()
 	backdrop.bake_nav = false
 	add_child(backdrop)
+	_backdrop = backdrop
 	camera = Camera3D.new()
 	camera.fov = 48.0
 	camera.position = Vector3(0.9, 1.45, 5.0)
 	add_child(camera)
 	camera.current = true
+	# Cinematic look (Forward+ renderer): depth of field keeps the heroes sharp
+	# against a soft background, screen-space reflections on the wet floor.
+	_cam_attr = CameraAttributesPractical.new()
+	_cam_attr.dof_blur_amount = 0.07
+	_cam_attr.dof_blur_far_transition = 7.0
+	camera.attributes = _cam_attr
+	if backdrop.env:
+		backdrop.env.ssr_max_steps = 56
+		backdrop.env.ssr_fade_in = 0.15
+		backdrop.env.ssr_fade_out = 2.0
+		backdrop.env.ssr_depth_tolerance = 0.25
 	hero = CharacterModel.new()
 	add_child(hero)
 	hero.position = Vector3(0, 0.25, 0)
@@ -119,6 +160,27 @@ func _build_world() -> void:
 	dust.emitting = true
 
 
+## Effects that only the Forward+ renderer has, following the quality setting.
+func _update_post() -> void:
+	var rd := RenderingServer.get_rendering_device() != null
+	var q := int(Settings.data.graphics.quality)
+	if _cam_attr:
+		_cam_attr.dof_blur_far_enabled = rd and q >= 1
+		if _cam_attr.dof_blur_far_enabled and hero:
+			_cam_attr.dof_blur_far_distance = camera.global_position.distance_to(hero.global_position) + 2.4
+	if _backdrop and _backdrop.env:
+		_backdrop.env.ssr_enabled = rd and q >= 2
+
+
+func _glass(p: Control) -> void:
+	if _glass_mat == null:
+		_glass_mat = ShaderMaterial.new()
+		var sh := Shader.new()
+		sh.code = GLASS_SHADER
+		_glass_mat.shader = sh
+	p.material = _glass_mat
+
+
 func _refresh_characters() -> void:
 	var team: int = Game.player_team
 	hero.look = Game.look.duplicate()
@@ -156,6 +218,7 @@ func _process(delta: float) -> void:
 		mouse = mouse.clamp(Vector2(-1, -1), Vector2(1, 1))
 	camera.position = _cam_pos + sway * 0.4 + Vector3(mouse.x * 0.2, -mouse.y * 0.1, 0)
 	camera.look_at(_cam_look + sway * 0.15 + Vector3(mouse.x * 0.08, -mouse.y * 0.04, 0), Vector3.UP)
+	_update_post()
 	_animate_ui(delta)
 	# Character animations
 	if current_section == "CHARACTER" or current_section == "TEAM SELECTION":
@@ -344,6 +407,8 @@ var _daily_panel: Control
 ## Daily challenges card on the home screen (bottom right).
 func _build_daily_panel() -> void:
 	var p := UIKit.panel(Color(0.04, 0.06, 0.09, 0.82), 12, 18)
+	p.add_theme_stylebox_override("panel", UIKit.box(Color(0.035, 0.05, 0.08, 1.0), 12, 1, Color(0.45, 0.75, 1.0, 0.3), 18))
+	_glass(p)
 	p.position = Vector2(1920 - 40 - 520, 1080 - 40 - 250)
 	p.custom_minimum_size = Vector2(520, 0)
 	ui.add_child(p)
@@ -518,6 +583,17 @@ class NavIcon extends Control:
 
 ## HUD-like frame: corner brackets, faint scan lines and a news ticker.
 func _build_frame() -> void:
+	# soft vignette behind every menu element (keeps text readable, frames the scene)
+	var vig := ColorRect.new()
+	vig.set_anchors_preset(Control.PRESET_FULL_RECT)
+	vig.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var vm := ShaderMaterial.new()
+	var vsh := Shader.new()
+	vsh.code = VIGNETTE_SHADER
+	vm.shader = vsh
+	vig.material = vm
+	ui.add_child(vig)
+	ui.move_child(vig, 0)
 	var col := Color(UIKit.ACCENT.r, UIKit.ACCENT.g, UIKit.ACCENT.b, 0.55)
 	for corner in 4:
 		var x := 22.0 if corner % 2 == 0 else 1920.0 - 22.0
@@ -668,6 +744,9 @@ func show_section(s: String) -> void:
 	if s == "":
 		return
 	var panel := UIKit.panel(UIKit.PANEL, 18, 30)
+	panel.add_theme_stylebox_override("panel", UIKit.box(Color(0.035, 0.05, 0.08, 1.0), 18, 1, Color(0.55, 0.8, 1.0, 1.0), 30))
+	(panel.get_theme_stylebox("panel") as StyleBoxFlat).border_color = Color(0.45, 0.75, 1.0, 0.35)
+	_glass(panel)
 	panel.position = Vector2(0, 110)
 	panel.custom_minimum_size = Vector2(940, 0)
 	panel.size = Vector2(940, 0)
@@ -718,6 +797,12 @@ func show_section(s: String) -> void:
 			inner.add_theme_constant_override("separation", 12)
 			sc.add_child(inner)
 			_build_stats(inner)
+	# long single-line texts wrap instead of stretching the panel off screen
+	for lb in v.find_children("*", "Label", true, false):
+		var l := lb as Label
+		if l.autowrap_mode == TextServer.AUTOWRAP_OFF and not l.clip_text and l.get_parent() is VBoxContainer and l.text.length() > 50:
+			l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			l.custom_minimum_size.x = maxf(l.custom_minimum_size.x, 300.0)
 	current_panel = panel
 	# children appear one after another
 	var kids := v.get_children()
