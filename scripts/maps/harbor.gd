@@ -8,6 +8,9 @@ extends MapBase
 
 func build() -> void:
 	map_title = "HARBOR"
+	surface = "concrete"
+	raised_surface = "metal"
+	ambience = "amb_harbor"
 	bounds = Rect2(-60, -60, 120, 120)
 	setup_environment({
 		"sky_top": Color(0.22, 0.36, 0.62), "sky_horizon": Color(0.98, 0.72, 0.52),

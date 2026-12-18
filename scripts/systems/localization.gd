@@ -5,6 +5,7 @@ extends RefCounted
 ## Godot; formatted strings use tr()/TranslationServer.translate() in code.
 
 const RU := {
+	"Ambience": "Окружение",
 	"NEWS": "НОВОСТИ", "DAILY": "ЗАДАНИЕ ДНЯ", "%d XP to the next level": "до следующего уровня %d XP", "Matches played: %d": "Сыграно матчей: %d", "Wins: %d": "Побед: %d",
 	"Tip: hold C to crouch — less spread and a smaller target.": "Совет: удерживайте C — присед уменьшает разброс и делает вас меньшей целью.",
 	"Tip: the Arc Caster jumps to a second opponent.": "Совет: молния Arc Caster перескакивает на второго соперника.",

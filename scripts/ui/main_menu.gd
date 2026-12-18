@@ -54,6 +54,9 @@ const NAV_ICONS := {"PLAY": "play", "TRAINING": "target", "MULTIPLAYER": "globe"
 
 func _ready() -> void:
 	Audio.play_music("menu")
+	Audio.play_ambience("amb_menu", -10.0)
+	Audio.play_ambience_layer("")
+	Audio.set_player_state(false, 1.0)
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	get_tree().paused = false
 	_build_world()
@@ -647,6 +650,8 @@ func show_section(s: String) -> void:
 			b.remove_theme_color_override("font_color")
 	if s != "MULTIPLAYER" or Net.is_online:
 		Net.stop_discovery()
+	if is_inside_tree() and s != current_section:
+		Audio.play("whoosh" if s != "" else "back", -8.0 if s != "" else -4.0)
 	current_section = s
 	_settings_panel = null
 	if _daily_panel:
@@ -1281,8 +1286,9 @@ func _build_rewards(v: VBoxContainer) -> void:
 				Game.save_selection()
 				_refresh_characters()
 				_refresh_section()
+				Audio.play("unlock", -6.0)
 			else:
-				Audio.play("miss"), Vector2(205, 168))
+				Audio.play("locked", -4.0), Vector2(205, 168))
 		card.modulate = Color(1, 1, 1, 1) if unlocked else Color(0.75, 0.75, 0.8, 1)
 		# compact card: smaller fonts, the border already marks the selected skin
 		var labels := card.find_children("*", "Label", true, false)

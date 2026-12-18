@@ -20,6 +20,14 @@ func _ready() -> void:
 	await get_tree().process_frame
 	await get_tree().process_frame
 	var t0 := Time.get_ticks_msec()
+	var args := OS.get_cmdline_user_args()
+	if "only" in args:
+		# run one map/mode combination several times: -- only <map> <mode> <times>
+		var k := args.find("only")
+		for r in int(args[k + 3]):
+			await _test_match(int(args[k + 1]), int(args[k + 2]))
+		_report(Time.get_ticks_msec() - t0)
+		return
 	_test_scripts_compile()
 	_test_scenes_load()
 	_test_settings_persistence()
@@ -36,6 +44,7 @@ func _ready() -> void:
 	await _test_daily_and_look()
 	await _test_weapon_models()
 	await _test_new_weapons_and_rewards()
+	await _test_audio_world()
 	var combos: Array = []
 	if quick:
 		combos = [[0, 0], [1, 1], [2, 2], [3, 3], [4, 4], [4, 5]]
@@ -1126,6 +1135,74 @@ func _model_height(n: Node3D) -> float:
 		var ab: AABB = (mi as MeshInstance3D).global_transform * (mi as MeshInstance3D).get_aabb()
 		top = maxf(top, ab.end.y)
 	return top
+
+
+func _test_audio_world() -> void:
+	print("\n# Sound design: recorded effects, variations, 3D sound, ambience, music")
+	var need := ["shoot_blaster", "shoot_scatter", "shoot_rail", "shoot_nova", "shoot_arc", "nova_boom", "shot_far",
+		"reload_blaster", "reload_scatter", "reload_rail", "reload_nova", "reload_arc", "dry_fire", "weapon_switch",
+		"whiz_1", "impact_1", "impact_metal_1", "heartbeat", "whoosh", "back", "locked", "unlock", "medal", "level_up",
+		"achievement", "chat", "crouch", "thunder_1"]
+	var missing: Array = []
+	for id in need:
+		if Audio._load_override(id) == null:
+			missing.append(id)
+	check("All %d recorded sound effects load" % need.size(), missing.is_empty(), str(missing))
+	var surf_ok := true
+	for s in ["concrete", "metal", "sand", "grass", "wet"]:
+		var seen := {}
+		for i in 40:
+			seen[Audio.pick("step_" + s)] = true
+		surf_ok = surf_ok and seen.size() >= 3
+	check("Footsteps have several variations for each ground type", surf_ok)
+	var loops := ["amb_city", "amb_desert", "amb_harbor", "amb_industrial", "amb_base", "amb_menu", "amb_night", "rain",
+		"music_menu", "music_game", "music_tension"]
+	var bad: Array = []
+	for id in loops:
+		var st := Audio._load_override(id)
+		if st == null or st.get_length() < 10.0:
+			bad.append(id)
+	check("Ambience loops and 3 music tracks load (ogg)", bad.is_empty(), str(bad))
+	for mi in Game.MAPS.size():
+		var g := await _start_game(mi, 0, 2, 90.0)
+		var amb := Audio.ambience_id()
+		check("%s: ambience '%s', footsteps on %s" % [g.map.map_title, amb, g.player.surface()],
+			amb == String(g.map.ambience) and amb.begins_with("amb_") and g.player.surface() in ["concrete", "sand", "grass", "metal"])
+		if mi < Game.MAPS.size() - 1:
+			g.queue_free()
+			await frames(3)
+			continue
+		var p: PlayerActor = g.player
+		Audio.log_3d.clear()
+		p.select_weapon(2)
+		await seconds(0.3)
+		p.select_weapon(0)
+		await seconds(0.4)
+		p.fire_at(p.global_position + p.get_forward() * 20.0 + Vector3(0, 1.2, 0))
+		await frames(2)
+		check("Weapon switch and shot play positional 3D sounds", "weapon_switch" in Audio.log_3d and "shoot_blaster" in Audio.log_3d, str(Audio.log_3d))
+		var cam := get_viewport().get_camera_3d()
+		var c := cam.global_position
+		var side := cam.global_transform.basis.x
+		var whizzed := Audio.whiz(c + side * 0.8 - cam.global_transform.basis.z * 20.0, c + side * 0.8 + cam.global_transform.basis.z * 20.0)
+		var far_miss := Audio.whiz(c + side * 9.0 - cam.global_transform.basis.z * 20.0, c + side * 9.0 + cam.global_transform.basis.z * 20.0)
+		check("Near miss whizzes past the head, a far shot does not", whizzed and not far_miss)
+		p.hp = 20.0
+		await frames(3)
+		check("Low energy plays a heartbeat", Audio.heartbeat_on())
+		p.hp = 100.0
+		await frames(3)
+		check("Heartbeat stops when energy is back", not Audio.heartbeat_on())
+		Audio.set_player_state(true, 0.0)
+		var muffled := Audio.is_muffled()
+		Audio.set_player_state(false, 1.0)
+		check("World sound is muffled while tagged out", muffled and not Audio.is_muffled())
+		g.time_left = 61.0
+		g._voice_prev_time = 61.0
+		await seconds(1.2)
+		check("Last minute switches to the tension music", Audio.music_id() == "tension", Audio.music_id())
+		g.queue_free()
+		await frames(3)
 
 
 func _start_game(map_i: int, mode_i: int, team_size := 3, duration := 60.0) -> Node:

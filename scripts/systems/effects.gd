@@ -239,6 +239,7 @@ static var _marks: Array = []
 static func impact_mark(parent: Node, pos: Vector3, normal: Vector3, color: Color) -> void:
 	if parent == null or not parent.is_inside_tree():
 		return
+	Audio.play_at("impact", pos, -8.0, 26.0)
 	while _marks.size() >= 48:
 		var old = _marks.pop_front()
 		if is_instance_valid(old):

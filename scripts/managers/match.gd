@@ -79,8 +79,13 @@ func _ready() -> void:
 	add_child(map)
 	if not Game.training:
 		map.apply_conditions(int(Game.rule("time_of_day")), int(Game.rule("weather")))
-		if map.weather == "rain":
-			Audio.play_ambience("rain")
+	Audio.play_ambience(String(map.ambience))
+	if map.weather == "rain":
+		Audio.play_ambience_layer("rain", -4.0)
+	elif map.time_of_day == "night":
+		Audio.play_ambience_layer("amb_night", -6.0)
+	else:
+		Audio.play_ambience_layer("")
 	mode = TRAINING_SCRIPT.new() if Game.training else MODE_SCRIPTS[Game.mode].new()
 	mode.name = "Mode"
 	add_child(mode)
@@ -596,6 +601,7 @@ func _process(delta: float) -> void:
 		replay.stop()
 	if player:
 		_update_killcam(delta)
+		Audio.set_player_state(player.is_out and state == "playing", player.hp / Weapons.MAX_HP if state == "playing" else 1.0)
 	if player == null or Game.training:
 		_voice_prev_state = state
 		return
@@ -614,6 +620,7 @@ func _process(delta: float) -> void:
 		return
 	if _voice_prev_time > 60.0 and time_left <= 60.0 and mode.duration > 90.0:
 		Audio.voice("one_minute")
+		Audio.play_music("tension")
 	elif _voice_prev_time > 10.0 and time_left <= 10.0:
 		Audio.voice("ten_seconds")
 	_voice_prev_time = time_left
@@ -824,6 +831,8 @@ func _end_match() -> void:
 	for a in actors:
 		var won: bool = (a == winner_actor) if ffa else (winner_team >= 0 and a.team == winner_team)
 		a.model.play_emote("victory" if won else ("defeat" if (ffa or winner_team >= 0) else ""))
+	Audio.stop_music(1.5)
+	Audio.set_player_state(false, 1.0)
 	Audio.play("win" if player_result == "win" else "lose")
 	var xp_before := int(Stats.data.xp)
 	if Game.training:
@@ -899,3 +908,4 @@ func restart() -> void:
 func _exit_tree() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	Audio.stop_ambience()
+	Audio.set_player_state(false, 1.0)

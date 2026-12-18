@@ -126,6 +126,7 @@ func _on_chat(sender: String, text: String, c: Color) -> void:
 	if _chat_lines == null or not is_instance_valid(_chat_lines):
 		return
 	var l := UIKit.label("%s: %s" % [sender, text], 16, c, true)
+	Audio.play("chat", -8.0)
 	l.add_theme_constant_override("outline_size", 6)
 	l.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8))
 	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -711,7 +712,7 @@ func achievement(name: String, header := "ACHIEVEMENT UNLOCKED", col := UIKit.GO
 	n.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(n)
 	root.add_child(p)
-	Audio.play("objective")
+	Audio.play("achievement" if col == UIKit.GOLD else "medal", -3.0)
 	p.modulate.a = 0.0
 	var tw := create_tween()
 	tw.tween_property(p, "modulate:a", 1.0, 0.25)

@@ -164,6 +164,7 @@ func _build_xp(v: VBoxContainer) -> void:
 	t.tween_property(bar, "value", float(after.into), 0.7)
 	if int(xr.new_level) > int(xr.old_level):
 		Audio.voice("level_up")
+		Audio.play("level_up", -4.0)
 		var up := UIKit.label(tr("LEVEL UP!  %d  >  %d") % [int(xr.old_level), int(xr.new_level)], 22, Color(0.5, 1.0, 0.6), true)
 		bv.add_child(up)
 	for u in xr.unlocked:
@@ -186,7 +187,7 @@ func _build_xp(v: VBoxContainer) -> void:
 			chip.pivot_offset = Vector2(60, 14)
 			var ct := chip.create_tween()
 			ct.tween_interval(0.9 + k * 0.25)
-			ct.tween_callback(func() -> void: Audio.play("pickup", -6.0))
+			ct.tween_callback(func() -> void: Audio.play("medal", -5.0))
 			ct.tween_property(chip, "modulate:a", 1.0, 0.2)
 			ct.parallel().tween_property(chip, "scale", Vector2.ONE, 0.3).from(Vector2.ONE * 1.4).set_trans(Tween.TRANS_BACK)
 			k += 1

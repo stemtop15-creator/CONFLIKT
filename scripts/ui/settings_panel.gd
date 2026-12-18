@@ -113,6 +113,7 @@ func _audio_tab() -> Control:
 	var vo := _slider(a.voice, 0, 1, 0.01, func(x: float) -> void: Settings.set_v("audio", "voice", x))
 	vo.drag_ended.connect(func(_c: bool) -> void: Audio.voice("fight", true))
 	_row(v, "Announcer voice", vo)
+	_row(v, "Ambience", _slider(float(a.get("ambience", 0.7)), 0, 1, 0.01, func(x: float) -> void: Settings.set_v("audio", "ambience", x)))
 	_row(v, "Announcer voice lines", _check(a.announcer, func(on: bool) -> void: Settings.set_v("audio", "announcer", on, false)))
 	return v.get_parent()
 

@@ -44,6 +44,11 @@ var _built := false
 var bake_nav := true
 ## Ambient particles for this map: "dust", "sand", "leaves", "embers".
 var ambient_kind := "dust"
+## Sound: footstep ground type ("concrete", "sand", "grass", "metal"), what raised
+## platforms sound like, and the looping ambience track (assets/audio/<id>.ogg).
+var surface := "concrete"
+var raised_surface := "concrete"
+var ambience := "amb_city"
 var _props: Array = []          # [kind, pos, color]
 var _solid_rects: Array = []    # xz footprints of colliders (for scattering)
 var _scatter: Array = []        # pending grass/pebble scatter requests

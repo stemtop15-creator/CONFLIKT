@@ -84,7 +84,7 @@ func _ready() -> void:
 func _defaults() -> Dictionary:
 	return {
 		"graphics": {"resolution": 3, "fullscreen": true, "quality": 2, "shadows": 2, "vsync": true},
-		"audio": {"master": 0.8, "music": 0.55, "sfx": 0.8, "voice": 0.9, "announcer": true},
+		"audio": {"master": 0.8, "music": 0.55, "sfx": 0.8, "voice": 0.9, "ambience": 0.7, "announcer": true},
 		"controls": {"sensitivity": 1.0, "invert_y": false, "bindings": DEFAULT_BINDINGS.duplicate(true)},
 		"gameplay": {"camera": 1, "difficulty": 1, "team_size": 5, "show_names": true, "language": "en",
 			"colorblind": false, "show_fps": false, "ui_scale": 1.0, "pad_sensitivity": 1.0, "vibration": true, "killcam": true},
@@ -325,6 +325,7 @@ func apply_audio() -> void:
 	_set_bus("Music", data.audio.music)
 	_set_bus("SFX", data.audio.sfx)
 	_set_bus("Voice", data.audio.voice)
+	_set_bus("Ambience", float(data.audio.get("ambience", 0.7)))
 
 
 func _set_bus(bus_name: String, linear: float) -> void:

@@ -1,7 +1,7 @@
-All sounds and music are generated in code at runtime (scripts/systems/audio_manager.gd),
-so the game never fails because of a missing audio file.
+Sound effects (.wav), ambience loops and music (.ogg) in this folder are rendered by
+tools/gen_sfx.py (python3 tools/gen_sfx.py). If a file is missing, the game falls back to
+the sound synthesiser in scripts/systems/audio_manager.gd, so nothing ever breaks.
 
-To replace a sound, put a file with the same name here (.ogg, .wav or .mp3):
-  click, hover, step, jump, land, tag, miss, tagged, respawn, capture, zone_lost,
-  objective, beep, go, win, lose, music_menu, music_game
-Example: assets/audio/music_menu.ogg  — it is picked up automatically.
+To replace a sound, put your own file with the same name here (.ogg, .wav or .mp3).
+Variations: name them <id>_1, <id>_2, ... (e.g. step_sand_1..4) - one is picked at random.
+Examples: shoot_blaster.wav, step_metal_2.wav, amb_harbor.ogg, music_game.ogg

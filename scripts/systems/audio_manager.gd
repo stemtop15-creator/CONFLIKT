@@ -19,6 +19,19 @@ var _voice: AudioStreamPlayer
 var _voice_queue: Array[String] = []
 var _voice_last: Dictionary = {}
 var voice_log: Array[String] = []   # ids played, newest last (used by tests)
+var _players3d: Array[AudioStreamPlayer3D] = []
+var _next3d := 0
+var _variants: Dictionary = {}       # id -> Array[String] of "<id>_1".."<id>_n" (or [id])
+var _last_play: Dictionary = {}      # id -> msec, to avoid stacking the same sound
+var _layer: AudioStreamPlayer        # second ambience layer (rain / night)
+var _heart: AudioStreamPlayer
+var _music_b: AudioStreamPlayer      # for cross-fades
+var _muffle_fx: AudioEffectLowPassFilter
+var _muffled := false
+var _heart_on := false
+var log_3d: Array[String] = []       # 3D sounds played, newest last (tests)
+## Shots heard from further than this many metres also get a distant echo tail.
+const FAR_DIST := 22.0
 
 
 func _ready() -> void:
@@ -26,6 +39,24 @@ func _ready() -> void:
 	_ensure_bus("Music")
 	_ensure_bus("SFX")
 	_ensure_bus("Voice")
+	_ensure_bus("Ambience")
+	# Muffling filter (used while the player is tagged out).
+	_muffle_fx = AudioEffectLowPassFilter.new()
+	_muffle_fx.cutoff_hz = 900.0
+	var sfx_idx := AudioServer.get_bus_index("SFX")
+	AudioServer.add_bus_effect(sfx_idx, _muffle_fx)
+	AudioServer.set_bus_effect_enabled(sfx_idx, AudioServer.get_bus_effect_count(sfx_idx) - 1, false)
+	for i in 28:
+		var p3 := AudioStreamPlayer3D.new()
+		p3.bus = "SFX"
+		p3.attenuation_model = AudioStreamPlayer3D.ATTENUATION_INVERSE_DISTANCE
+		p3.unit_size = 7.0
+		p3.max_db = 3.0
+		p3.panning_strength = 0.9
+		p3.attenuation_filter_cutoff_hz = 6000.0
+		p3.attenuation_filter_db = -18.0
+		add_child(p3)
+		_players3d.append(p3)
 	_voice = AudioStreamPlayer.new()
 	_voice.bus = "Voice"
 	add_child(_voice)
@@ -38,9 +69,22 @@ func _ready() -> void:
 	_music = AudioStreamPlayer.new()
 	_music.bus = "Music"
 	add_child(_music)
+	_music_b = AudioStreamPlayer.new()
+	_music_b.bus = "Music"
+	add_child(_music_b)
 	_ambience = AudioStreamPlayer.new()
-	_ambience.bus = "SFX"
+	_ambience.bus = "Ambience"
 	add_child(_ambience)
+	_layer = AudioStreamPlayer.new()
+	_layer.bus = "Ambience"
+	add_child(_layer)
+	_heart = AudioStreamPlayer.new()
+	_heart.bus = "SFX"
+	_heart.volume_db = -4.0
+	add_child(_heart)
+	_heart.finished.connect(func() -> void:
+		if _heart_on:
+			_heart.play())
 
 
 func _ensure_bus(bus_name: String) -> void:
@@ -59,11 +103,38 @@ func get_stream(id: String) -> AudioStream:
 	var s: AudioStream = _load_override(id)
 	if s == null:
 		s = _synth(id)
+	if s:
+		s.resource_name = id
 	_cache[id] = s
 	return s
 
 
+## Returns one of the recorded variations of a sound ("step_sand" -> "step_sand_3"),
+## or the id itself when there are none.
+func pick(id: String) -> String:
+	if not _variants.has(id):
+		var list: Array[String] = []
+		var i := 1
+		while i < 12 and _load_override("%s_%d" % [id, i]) != null:
+			list.append("%s_%d" % [id, i])
+			i += 1
+		if list.is_empty():
+			list.append(id)
+		_variants[id] = list
+	var l: Array = _variants[id]
+	return l[randi() % l.size()]
+
+
+func _too_soon(id: String, gap_ms: int) -> bool:
+	var now := Time.get_ticks_msec()
+	if now - int(_last_play.get(id, -100000)) < gap_ms:
+		return true
+	_last_play[id] = now
+	return false
+
+
 func play(id: String, volume_db := 0.0, pitch := 1.0) -> void:
+	id = pick(id)
 	var s := get_stream(id)
 	if s == null:
 		return
@@ -75,7 +146,8 @@ func play(id: String, volume_db := 0.0, pitch := 1.0) -> void:
 	p.play()
 
 
-## Plays a sound with simple distance attenuation relative to the active camera.
+## Plays a positional (3D, stereo-panned) sound in the world. Variations are
+## picked at random; distant gunfire also gets a rolling echo tail.
 func play_at(id: String, pos: Vector3, volume_db := 0.0, max_dist := 32.0) -> void:
 	var vp := get_viewport()
 	var cam: Camera3D = vp.get_camera_3d() if vp else null
@@ -83,10 +155,86 @@ func play_at(id: String, pos: Vector3, volume_db := 0.0, max_dist := 32.0) -> vo
 		play(id, volume_db)
 		return
 	var d := cam.global_position.distance_to(pos)
-	if d > max_dist:
+	if d > max_dist * 1.6:
 		return
-	var att := 1.0 - d / max_dist
-	play(id, volume_db + linear_to_db(maxf(att * att, 0.001)), randf_range(0.94, 1.06))
+	if (id.begins_with("impact") or id.begins_with("whiz")) and _too_soon(id, 45):
+		return
+	var real := pick(id)
+	var s := get_stream(real)
+	if s == null:
+		return
+	var p: AudioStreamPlayer3D = _players3d[_next3d]
+	_next3d = (_next3d + 1) % _players3d.size()
+	p.stream = s
+	p.max_distance = max_dist * 1.6
+	p.volume_db = volume_db
+	p.pitch_scale = randf_range(0.95, 1.05)
+	p.global_position = pos
+	p.play()
+	log_3d.append(real)
+	if log_3d.size() > 60:
+		log_3d.pop_front()
+	if d > FAR_DIST and (id.begins_with("shoot_") or id == "nova_boom"):
+		var far := "boom_far" if id == "nova_boom" else "shot_far"
+		if not _too_soon(far, 70):
+			var q: AudioStreamPlayer3D = _players3d[_next3d]
+			_next3d = (_next3d + 1) % _players3d.size()
+			q.stream = get_stream(far)
+			q.max_distance = 400.0
+			q.volume_db = volume_db - 12.0 + minf(8.0, (d - FAR_DIST) * 0.3)
+			q.pitch_scale = randf_range(0.9, 1.05)
+			q.global_position = pos
+			q.play()
+
+
+## A shot travelling from `from` to `to` that passes close to the listener's
+## head (but misses) makes a fly-by whizz. Returns true when one played.
+func whiz(from: Vector3, to: Vector3) -> bool:
+	var vp := get_viewport()
+	var cam: Camera3D = vp.get_camera_3d() if vp else null
+	if cam == null:
+		return false
+	var c := cam.global_position
+	var seg := to - from
+	var l2 := seg.length_squared()
+	if l2 < 0.01:
+		return false
+	var k := clampf((c - from).dot(seg) / l2, 0.0, 1.0)
+	if k <= 0.02 or k >= 0.98:
+		return false
+	var closest := from + seg * k
+	var d := closest.distance_to(c)
+	if d > 2.2 or d < 0.25:
+		return false
+	play_at("whiz", closest, -2.0 - d * 3.0, 12.0)
+	return true
+
+
+## Player state hooks: muffles the world while tagged out and plays a
+## heartbeat when energy is low. Cheap to call every frame.
+func set_player_state(out: bool, hp_frac: float) -> void:
+	if out != _muffled:
+		_muffled = out
+		var idx := AudioServer.get_bus_index("SFX")
+		for e in AudioServer.get_bus_effect_count(idx):
+			if AudioServer.get_bus_effect(idx, e) == _muffle_fx:
+				AudioServer.set_bus_effect_enabled(idx, e, out)
+	var want := not out and hp_frac > 0.0 and hp_frac < 0.35
+	if want != _heart_on:
+		_heart_on = want
+		if want:
+			_heart.stream = get_stream("heartbeat")
+			_heart.play()
+		else:
+			_heart.stop()
+
+
+func is_muffled() -> bool:
+	return _muffled
+
+
+func heartbeat_on() -> bool:
+	return _heart_on
 
 
 ## Music tracks are generated on a worker thread so they never freeze the game.
@@ -109,23 +257,63 @@ func play_music(id: String) -> void:
 	WorkerThreadPool.add_task(_music_worker.bind(key, id))
 
 
-## Looping background ambience (e.g. rain).
-func play_ambience(id: String) -> void:
-	var s := get_stream(id)
+## Looping background ambience for a map (waves, traffic, wind...).
+func play_ambience(id: String, volume_db := -6.0) -> void:
+	var s := _looped(get_stream(id))
 	if s == null:
 		return
+	if _ambience.stream == s and _ambience.playing:
+		return
 	_ambience.stream = s
-	_ambience.volume_db = -10.0
+	_ambience.volume_db = -40.0
 	_ambience.play()
+	create_tween().tween_property(_ambience, "volume_db", volume_db, 1.5)
+
+
+## Second ambience layer on top of the map's (rain, night crickets). "" stops it.
+func play_ambience_layer(id: String, volume_db := -6.0) -> void:
+	if id == "":
+		_layer.stop()
+		return
+	var s := _looped(get_stream(id))
+	if s == null:
+		return
+	_layer.stream = s
+	_layer.volume_db = volume_db
+	_layer.play()
+
+
+func ambience_id() -> String:
+	return _ambience.stream.resource_name if _ambience.playing and _ambience.stream else ""
 
 
 func stop_ambience() -> void:
 	_ambience.stop()
+	_layer.stop()
 
 
-func stop_music() -> void:
+func stop_music(fade := 0.0) -> void:
 	_music_id = ""
-	_music.stop()
+	if fade <= 0.0 or not _music.playing:
+		_music.stop()
+		return
+	var t := create_tween()
+	t.tween_property(_music, "volume_db", -40.0, fade)
+	t.tween_callback(func() -> void:
+		if _music_id == "":
+			_music.stop())
+
+
+func music_id() -> String:
+	return _music_id
+
+
+func _looped(s: AudioStream) -> AudioStream:
+	if s is AudioStreamOggVorbis:
+		(s as AudioStreamOggVorbis).loop = true
+	elif s is AudioStreamMP3:
+		(s as AudioStreamMP3).loop = true
+	return s
 
 
 func _music_worker(key: String, id: String) -> void:
@@ -143,6 +331,15 @@ func _on_music_ready(key: String, id: String, s: AudioStream) -> void:
 func _start_music(s: AudioStream) -> void:
 	if s == null:
 		return
+	s = _looped(s)
+	if _music.playing:
+		# cross-fade: the old track fades out on the spare player
+		var old := _music
+		_music = _music_b
+		_music_b = old
+		var f := create_tween()
+		f.tween_property(_music_b, "volume_db", -40.0, 1.0)
+		f.tween_callback(_music_b.stop)
 	_music.stream = s
 	_music.volume_db = -30.0
 	_music.play()
@@ -193,6 +390,13 @@ func _synth(id: String) -> AudioStream:
 		"lose": return _wav(_echo(_chime([392.0, 349.23, 311.13, 261.63], 0.18, 0.32), 0.15, 0.3, 3))
 		"music_menu": return _music_track(96.0, [[57, 60, 64], [53, 57, 60], [48, 52, 55], [55, 59, 62]], false)
 		"music_game": return _music_track(124.0, [[50, 53, 57], [46, 50, 53], [53, 57, 60], [48, 52, 55]], true)
+		"music_tension": return _music_track(140.0, [[52, 55, 59], [48, 52, 55], [45, 48, 52], [47, 51, 54]], true)
+	# fallbacks when the recorded files are missing
+	for prefix in ["step", "reload", "thunder", "impact", "whiz", "shoot"]:
+		if id.begins_with(prefix + "_") and id != prefix:
+			var base: String = {"impact": "hit", "whiz": "hover", "shoot": "shoot_blaster"}.get(prefix, prefix)
+			if base != id:
+				return _synth(base)
 	return null
 
 

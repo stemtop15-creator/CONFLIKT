@@ -8,6 +8,9 @@ var _rng := RandomNumberGenerator.new()
 
 func build() -> void:
 	map_title = "DESERT TOWN"
+	surface = "sand"
+	raised_surface = "concrete"
+	ambience = "amb_desert"
 	bounds = Rect2(-60, -60, 120, 120)
 	_rng.seed = 202
 	setup_environment({

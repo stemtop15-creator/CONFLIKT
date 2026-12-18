@@ -6,6 +6,9 @@ extends MapBase
 
 func build() -> void:
 	map_title = "INDUSTRIAL ZONE"
+	surface = "concrete"
+	raised_surface = "metal"
+	ambience = "amb_industrial"
 	bounds = Rect2(-60, -60, 120, 120)
 	setup_environment({
 		"sky_top": Color(0.3, 0.46, 0.72), "sky_horizon": Color(0.88, 0.78, 0.66),

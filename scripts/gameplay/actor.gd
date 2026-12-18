@@ -203,6 +203,8 @@ func set_crouch(want: bool) -> void:
 	if not want and not _has_headroom():
 		return  # something above: stay crouched
 	crouching = want
+	if want:
+		Audio.play_at("crouch", global_position, -6.0 if is_player else -16.0, 12.0)
 	var h := CROUCH_HEIGHT if crouching else STAND_HEIGHT
 	_capsule.height = h
 	_shape.position = Vector3(0, h * 0.5, 0)
@@ -272,7 +274,10 @@ func move_actor(dir: Vector3, sprint: bool, want_jump: bool, delta: float) -> vo
 		var stride := 2.4 if sprint else 1.8
 		if _step_dist > stride:
 			_step_dist = 0.0
-			Audio.play_at("step", global_position, (-6.0 if is_player else -14.0) - (6.0 if crouching else 0.0), 18.0)
+			var vol := (-4.0 if is_player else -10.0) - (7.0 if crouching else 0.0) + (2.0 if sprint else 0.0)
+			Audio.play_at("step_" + surface(), global_position, vol, 22.0)
+			if match_node and match_node.get("map") and match_node.map.weather == "rain":
+				Audio.play_at("step_wet", global_position, vol - 5.0, 16.0)
 	if global_position.y < KILL_Y:
 		return_to_area()
 	_update_model(hv.length(), delta)
@@ -362,6 +367,7 @@ func select_weapon(i: int) -> void:
 	reload_left = 0.0
 	fire_cooldown = maxf(fire_cooldown, 0.25)
 	model.set_weapon(i)
+	Audio.play_at("weapon_switch", global_position + Vector3(0, 1.2, 0), -3.0 if is_player else -14.0, 14.0)
 	if ammo[i] <= 0:
 		start_reload()
 
@@ -370,7 +376,7 @@ func start_reload() -> void:
 	if reload_left > 0.0 or ammo[weapon_index] >= int(weapon().mag) or is_out:
 		return
 	reload_left = float(weapon().reload)
-	Audio.play_at("reload", global_position, -4.0 if is_player else -12.0, 20.0)
+	Audio.play_at("reload_" + String(weapon().id), global_position + Vector3(0, 1.2, 0), -2.0 if is_player else -12.0, 20.0)
 
 
 func can_fire() -> bool:
@@ -385,7 +391,7 @@ func fire_at(aim_point: Vector3, extra_spread := 0.0) -> bool:
 	if ammo[weapon_index] <= 0:
 		start_reload()
 		if is_player:
-			Audio.play("miss", -8.0)
+			Audio.play("dry_fire", -4.0)
 		return false
 	ammo[weapon_index] -= 1
 	fire_cooldown = float(w.rate)
@@ -418,9 +424,11 @@ func fire_at(aim_point: Vector3, extra_spread := 0.0) -> bool:
 	if match_node.recorder:
 		match_node.recorder.add_shot(self, muzzle, dirs, weapon_index)
 	Effects.flash(match_node, muzzle, col)
-	Audio.play_at(String(w.sound), muzzle, 0.0 if is_player else -8.0, 40.0)
+	Audio.play_at(String(w.sound), muzzle, 0.0 if is_player else -6.0, 45.0)
 	model.recoil = 1.0
 	if ammo[weapon_index] <= 0:
+		if is_player:
+			Audio.play("dry_fire", -6.0)
 		start_reload()
 	return true
 
@@ -440,6 +448,8 @@ func visual_fire(muzzle: Vector3, dirs: Array, weapon_i: int) -> void:
 			q.exclude = [get_rid()]
 			var hit := get_world_3d().direct_space_state.intersect_ray(q)
 			var end: Vector3 = muzzle + d * float(w.range) if hit.is_empty() else hit.position
+			if not is_player:
+				Audio.whiz(muzzle, end)
 			Effects.beam(match_node, muzzle, end, col)
 			if not hit.is_empty():
 				Effects.burst(match_node, end, col, 10, 3.0)
@@ -451,8 +461,18 @@ func visual_fire(muzzle: Vector3, dirs: Array, weapon_i: int) -> void:
 			if kind == "grenade":
 				pr.make_grenade(float(w.gravity), float(w.splash), float(w.fuse))
 	Effects.flash(match_node, muzzle, col)
-	Audio.play_at(String(w.sound), muzzle, 0.0 if is_player else -8.0, 40.0)
+	Audio.play_at(String(w.sound), muzzle, 0.0 if is_player else -6.0, 45.0)
 	model.recoil = 1.0
+
+
+## Ground type under the feet for footstep sounds: the map's ground, or metal /
+## concrete when standing on something raised (containers, crates, roofs).
+func surface() -> String:
+	var m = match_node.get("map") if match_node else null
+	var ground := String(m.surface) if m and "surface" in m else "concrete"
+	if global_position.y > 0.45:
+		return "metal" if m and String(m.raised_surface) == "metal" else "concrete"
+	return ground
 
 
 ## ARC CASTER: lightning to the first thing in range; an opponent that is hit
@@ -507,8 +527,11 @@ func _hitscan(from: Vector3, dir: Vector3, max_range: float, dmg: float, col: Co
 		else:
 			if hit.collider is PhysicsProp:
 				hit.collider.hit(end, dir, dmg * 0.35)
+				Audio.play_at("impact_metal", end, -6.0, 26.0)
 			Effects.impact_mark(match_node, end, hit.normal, col)
 		Effects.burst(match_node, end, col, 10, 3.0)
+	if not is_player:
+		Audio.whiz(from, end)
 	Effects.beam(match_node, from, end, col)
 
 

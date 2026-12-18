@@ -4,6 +4,7 @@ extends Node3D
 ## against the world (layer 1) and participants (layer 2).
 
 var shooter: Node
+var _whizzed := false
 var velocity := Vector3.ZERO
 var damage := 10.0
 var life := 1.0
@@ -106,6 +107,8 @@ func _physics_process(delta: float) -> void:
 	var q := PhysicsRayQueryParameters3D.create(from, to, 1 | 2 | 4)
 	q.exclude = _exclude
 	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	if not _whizzed and not (shooter is Actor and shooter.is_player):
+		_whizzed = Audio.whiz(from, to if hit.is_empty() else hit.position)
 	if hit.is_empty():
 		global_position = to
 		return
@@ -121,6 +124,8 @@ func _physics_process(delta: float) -> void:
 	else:
 		if col is PhysicsProp and not visual_only:
 			col.hit(hit.position, velocity, damage * 0.35)
+		if col is PhysicsProp:
+			Audio.play_at("impact_metal", hit.position, -6.0, 26.0)
 		Effects.impact_mark(parent, hit.position, hit.normal, color)
 	Effects.burst(parent, hit.position, color.lightened(0.3), 8, 2.5)
 	queue_free()
