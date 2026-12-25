@@ -361,6 +361,7 @@ func set_weapon(i: int) -> void:
 	for mi in weapon_node.find_children("*", "MeshInstance3D", true, false):
 		_meshes.append(mi)
 		mi.set_meta("no_shadow", true)   # small detailed parts: not worth extra shadow draws
+		(mi as MeshInstance3D).visibility_range_end = 30.0   # far weapons are barely visible: skip them
 	set_first_person(_first_person)
 
 
