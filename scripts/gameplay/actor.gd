@@ -373,7 +373,8 @@ func select_weapon(i: int) -> void:
 	reload_left = 0.0
 	fire_cooldown = maxf(fire_cooldown, 0.25)
 	model.set_weapon(i)
-	Audio.play_at("weapon_switch", global_position + Vector3(0, 1.2, 0), -3.0 if is_player else -14.0, 14.0)
+	if is_inside_tree():  # not during setup, before the actor is in the scene
+		Audio.play_at("weapon_switch", global_position + Vector3(0, 1.2, 0), -3.0 if is_player else -14.0, 14.0)
 	if ammo[i] <= 0:
 		start_reload()
 
