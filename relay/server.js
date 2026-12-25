@@ -68,79 +68,86 @@ wss.on("connection", (ws) => {
   ws.on("pong", () => { ws.isAlive = true; });
 
   ws.on("message", (data, isBinary) => {
-    if (isBinary) {
-      const room = ws.room;
-      if (!room || data.length < 6) return;
-      if (ws.pid === 1) {
-        const target = data.readInt32LE(0);
-        data.writeInt32LE(1, 0);
-        if (target > 1) {
-          const c = room.clients.get(target);
-          if (c && c.readyState === 1) c.send(data, { binary: true });
-        } else {
-          for (const [id, c] of room.clients) {
-            if (target < 0 && id === -target) continue;
-            if (c.readyState === 1) c.send(data, { binary: true });
+    // One bad message must never take down every room.
+    try {
+      if (isBinary) {
+        const room = ws.room;
+        if (!room || data.length < 6) return;
+        if (ws.pid === 1) {
+          const target = data.readInt32LE(0);
+          data.writeInt32LE(1, 0);
+          if (target > 1) {
+            const c = room.clients.get(target);
+            if (c && c.readyState === 1) c.send(data, { binary: true });
+          } else {
+            for (const [id, c] of room.clients) {
+              if (target < 0 && id === -target) continue;
+              if (c.readyState === 1) c.send(data, { binary: true });
+            }
           }
+        } else {
+          data.writeInt32LE(ws.pid, 0);
+          if (room.host.readyState === 1) room.host.send(data, { binary: true });
         }
-      } else {
-        data.writeInt32LE(ws.pid, 0);
-        if (room.host.readyState === 1) room.host.send(data, { binary: true });
+        return;
       }
-      return;
-    }
-    let msg;
-    try { msg = JSON.parse(data.toString()); } catch (e) { return; }
-    switch (msg.op) {
-      case "list":
-        send(ws, { op: "rooms", rooms: roomList() });
-        break;
-      case "host": {
-        if (ws.room) return send(ws, { op: "error", msg: "Already in a room." });
-        if (rooms.size >= MAX_ROOMS) return send(ws, { op: "error", msg: "Server is full, try again later." });
-        const code = newCode();
-        if (!code) return send(ws, { op: "error", msg: "Server is busy, try again." });
-        const room = { code, host: ws, clients: new Map(), nextId: 2, name: String(msg.name || "Player").slice(0, 16),
-                       info: msg.info || {}, ver: String(msg.ver || ""), public: msg.public !== false };
-        rooms.set(code, room);
-        ws.room = room;
-        ws.pid = 1;
-        send(ws, { op: "hosted", code, id: 1 });
-        break;
-      }
-      case "join": {
-        if (ws.room) return send(ws, { op: "error", msg: "Already in a room." });
-        const code = String(msg.code || "").trim().toUpperCase();
-        const room = rooms.get(code);
-        if (!room) return send(ws, { op: "error", msg: "Room not found. Check the code." });
-        if (room.ver && msg.ver && room.ver !== String(msg.ver))
-          return send(ws, { op: "error", msg: "Different game version. Both players need the latest version." });
-        if (room.clients.size + 1 >= MAX_PLAYERS) return send(ws, { op: "error", msg: "Room is full." });
-        if ((room.info.state || "lobby") !== "lobby") return send(ws, { op: "error", msg: "The match has already started. Wait for it to end." });
-        const id = room.nextId++;
-        room.clients.set(id, ws);
-        ws.room = room;
-        ws.pid = id;
-        send(ws, { op: "joined", code, id });
-        send(room.host, { op: "peer_connected", id });
-        break;
-      }
-      case "update":
-        if (ws.room && ws.pid === 1) {
-          ws.room.info = msg.info || {};
-          if (typeof msg.public === "boolean") ws.room.public = msg.public;
-          if (msg.name) ws.room.name = String(msg.name).slice(0, 16);
+      let msg;
+      try { msg = JSON.parse(data.toString()); } catch (e) { return; }
+      if (!msg || typeof msg !== "object") return; // "null", numbers and strings are not messages
+      switch (msg.op) {
+        case "list":
+          send(ws, { op: "rooms", rooms: roomList() });
+          break;
+        case "host": {
+          if (ws.room) return send(ws, { op: "error", msg: "Already in a room." });
+          if (rooms.size >= MAX_ROOMS) return send(ws, { op: "error", msg: "Server is full, try again later." });
+          const code = newCode();
+          if (!code) return send(ws, { op: "error", msg: "Server is busy, try again." });
+          const room = { code, host: ws, clients: new Map(), nextId: 2, name: String(msg.name || "Player").slice(0, 16),
+                         info: msg.info || {}, ver: String(msg.ver || ""), public: msg.public !== false };
+          rooms.set(code, room);
+          ws.room = room;
+          ws.pid = 1;
+          send(ws, { op: "hosted", code, id: 1 });
+          break;
         }
-        break;
-      case "kick":
-        if (ws.room && ws.pid === 1) {
-          const c = ws.room.clients.get(Number(msg.id));
-          if (c) c.close(4001, "kicked");
+        case "join": {
+          if (ws.room) return send(ws, { op: "error", msg: "Already in a room." });
+          const code = String(msg.code || "").trim().toUpperCase();
+          const room = rooms.get(code);
+          if (!room) return send(ws, { op: "error", msg: "Room not found. Check the code." });
+          if (room.ver && msg.ver && room.ver !== String(msg.ver))
+            return send(ws, { op: "error", msg: "Different game version. Both players need the latest version." });
+          if (room.clients.size + 1 >= MAX_PLAYERS) return send(ws, { op: "error", msg: "Room is full." });
+          if ((room.info.state || "lobby") !== "lobby") return send(ws, { op: "error", msg: "The match has already started. Wait for it to end." });
+          const id = room.nextId++;
+          room.clients.set(id, ws);
+          ws.room = room;
+          ws.pid = id;
+          send(ws, { op: "joined", code, id });
+          send(room.host, { op: "peer_connected", id });
+          break;
         }
-        break;
-      case "ping":
-        send(ws, { op: "pong", t: msg.t });
-        break;
+        case "update":
+          if (ws.room && ws.pid === 1) {
+            ws.room.info = msg.info || {};
+            if (typeof msg.public === "boolean") ws.room.public = msg.public;
+            if (msg.name) ws.room.name = String(msg.name).slice(0, 16);
+          }
+          break;
+        case "kick":
+          if (ws.room && ws.pid === 1) {
+            const c = ws.room.clients.get(Number(msg.id));
+            if (c) c.close(4001, "kicked");
+          }
+          break;
+        case "ping":
+          send(ws, { op: "pong", t: msg.t });
+          break;
+      }
+    
+    } catch (e) {
+      console.error("bad message:", e.message);
     }
   });
 
